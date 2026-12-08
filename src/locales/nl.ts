@@ -322,7 +322,8 @@ export const nl: TranslationSchema = {
     "exportNotesBtn": "{{count}} notities exporteren (.jwlibrary)",
     "packaging": "Inpakken...",
     "previewBundle": "Exportvoorbeeld ({{count}} notities)",
-    "untitledNote": "(Naamloze notitie)"
+    "untitledNote": "(Naamloze notitie)",
+    "exportSuccess": "Selectief archief succesvol geëxporteerd!"
   },
   "cloud": {
     "title": "Google Drive Cloud-Synchronisatie",

@@ -212,7 +212,11 @@ export const ru: TranslationSchema = {
     "noteEdited": "Edited",
     "selectAll": "Include all",
     "deselectAll": "Exclude all",
-    "remergeAction": "Re-merge with changes"
+    "remergeAction": "Re-merge with changes",
+    "excludedBadge": "Исключено",
+    "includedBadge": "Включено",
+    "unifiedBadge": "Объединено",
+    "notesExcludedCount": "Исключено заметок: {{count}}"
   },
   "explorer": {
     "title": "Проводник по библиотеке",
@@ -322,7 +326,8 @@ export const ru: TranslationSchema = {
     "exportNotesBtn": "Экспортировать {{count}} заметок (.jwlibrary)",
     "packaging": "Упаковка...",
     "previewBundle": "Предпросмотр экспорта ({{count}} заметок)",
-    "untitledNote": "(Без названия)"
+    "untitledNote": "(Без названия)",
+    "exportSuccess": "Выборочный архив успешно экспортирован!"
   },
   "cloud": {
     "title": "Синхронизация с Google Диском",

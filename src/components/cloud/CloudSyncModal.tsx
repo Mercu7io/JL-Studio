@@ -56,6 +56,7 @@ export const CloudSyncModal: React.FC = () => {
     batchDeleteBackups,
     downloadCloudFile,
     setShowCloudModal,
+    setPendingCloudMergeFiles,
     clearError,
     encryptionEnabled,
     encryptionPassword,
@@ -160,33 +161,40 @@ export const CloudSyncModal: React.FC = () => {
     }
   };
 
-  const handleMergeSelected = async () => {
+  const handleMergeSelected = async (overridePass?: string) => {
     if (selectedIds.length !== 2) return;
     const file1Meta = backups.find((b) => b.id === selectedIds[0]);
     const file2Meta = backups.find((b) => b.id === selectedIds[1]);
     if (!file1Meta || !file2Meta) return;
 
-    try {
-      setShowCloudModal(false);
-      const [f1, f2] = await Promise.all([
-        downloadCloudFile(file1Meta.id, file1Meta.name),
-        downloadCloudFile(file2Meta.id, file2Meta.name),
-      ]);
+    const downloadOne = async (meta: IDriveFile): Promise<File> => {
+      try {
+        return await downloadCloudFile(meta.id, meta.name, undefined, overridePass);
+      } catch (err: any) {
+        (err as any).__meta = meta;
+        throw err;
+      }
+    };
 
-      (window as any).__PANDA_PRELOAD_MERGE__ = {
+    try {
+      const f1 = await downloadOne(file1Meta);
+      const f2 = await downloadOne(file2Meta);
+
+      setPendingCloudMergeFiles({
         primary: f1,
         secondary: f2,
-      };
-
-      navigate('/merge');
+      });
+      setShowCloudModal(false);
+      navigate('/');
     } catch (err: any) {
-      if (err.message === 'PASSWORD_REQUIRED' || err.message.includes('Decryption failed')) {
-        setShowCloudModal(true);
+      const failedMeta: IDriveFile = err?.__meta || file1Meta;
+      if (err?.message === 'PASSWORD_REQUIRED' || err?.message?.includes('Decryption failed') || err?.message?.includes('decrypt')) {
         setPromptAction('merge');
-        setPromptFileId(selectedIds[0]);
-        setDecryptError('Decryption required for merge.');
+        setPromptFileId(failedMeta.id);
+        setPromptFileName(failedMeta.name);
+        setDecryptError(err.message === 'PASSWORD_REQUIRED' ? '' : t('cloud.invalidPassword', 'Incorrect password.'));
       } else {
-        alert('Error downloading cloud files for merge: ' + err.message);
+        alert('Error downloading cloud files for merge: ' + (err?.message || String(err)));
       }
     }
   };
@@ -279,7 +287,6 @@ export const CloudSyncModal: React.FC = () => {
     e.preventDefault();
     if (!promptFileId || !promptFileName) return;
 
-    setEncryptionConfig(true, decryptPass, 0);
     setDecryptError('');
     setIsDecrypting(true);
 
@@ -287,17 +294,20 @@ export const CloudSyncModal: React.FC = () => {
       if (promptAction === 'load') {
         // Will decrypt in-memory cached buffer if already downloaded!
         await restoreCloudBackup(promptFileId, promptFileName, decryptPass);
+        setEncryptionConfig(true, decryptPass, 0);
         setPromptFileId(null);
         setDecryptPass('');
         setDecryptAttemptCount(0);
       } else if (promptAction === 'download') {
         const file = await downloadCloudFile(promptFileId, promptFileName, undefined, decryptPass);
+        setEncryptionConfig(true, decryptPass, 0);
         saveFileToDisk(file);
         setPromptFileId(null);
         setDecryptPass('');
         setDecryptAttemptCount(0);
       } else {
-        await handleMergeSelected();
+        await handleMergeSelected(decryptPass);
+        setEncryptionConfig(true, decryptPass, 0);
         setPromptFileId(null);
         setDecryptPass('');
         setDecryptAttemptCount(0);
@@ -305,7 +315,6 @@ export const CloudSyncModal: React.FC = () => {
     } catch (err: any) {
       setDecryptAttemptCount((c) => c + 1);
       setDecryptError(t('cloud.invalidPassword', 'Incorrect password. Please try again.'));
-      setEncryptionConfig(encryptionEnabled, encryptionPassword, 0);
     } finally {
       setIsDecrypting(false);
     }
@@ -1032,7 +1041,7 @@ export const CloudSyncModal: React.FC = () => {
                   {selectedIds.length === 2 && (
                     <button
                       type="button"
-                      onClick={handleMergeSelected}
+                      onClick={() => handleMergeSelected()}
                       className="inline-flex items-center space-x-1 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs shadow-md shadow-blue-600/20 transition-all"
                     >
                       <GitMerge className="w-3.5 h-3.5" />

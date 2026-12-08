@@ -146,7 +146,7 @@ export const MergeDetailedBreakdown: React.FC<IMergeDetailedBreakdownProps> = ({
         <div className="flex items-center gap-2">
           {excludedNoteGuids.size > 0 && (
             <span className="text-[11px] px-2.5 py-1 rounded-full bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/25 font-bold">
-              {excludedNoteGuids.size} {t('merge.categoryNewNotes', 'note(s)')} {t('merge.noteEdited', 'exclue(s)')}
+              {t('merge.notesExcludedCount', { count: excludedNoteGuids.size, defaultValue: `${excludedNoteGuids.size} note(s) excluded` })}
             </span>
           )}
           {editedNotesCount > 0 && (
@@ -291,7 +291,7 @@ export const MergeDetailedBreakdown: React.FC<IMergeDetailedBreakdownProps> = ({
                                   : 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20'
                               }`}
                             >
-                              {isExcluded ? 'Exclu' : 'Inclus'}
+                              {isExcluded ? t('merge.excludedBadge', 'Excluded') : t('merge.includedBadge', 'Included')}
                             </span>
                             <button
                               type="button"
@@ -410,7 +410,7 @@ export const MergeDetailedBreakdown: React.FC<IMergeDetailedBreakdownProps> = ({
                                 : 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20'
                             }`}
                           >
-                            {isExcluded ? 'Exclu' : 'Unifié'}
+                            {isExcluded ? t('merge.excludedBadge', 'Excluded') : t('merge.unifiedBadge', 'Unified')}
                           </span>
                         </div>
                         {dup.locationTitle && (

@@ -212,7 +212,11 @@ export const he: TranslationSchema = {
     "noteEdited": "Edited",
     "selectAll": "Include all",
     "deselectAll": "Exclude all",
-    "remergeAction": "Re-merge with changes"
+    "remergeAction": "Re-merge with changes",
+    "excludedBadge": "לא נכלל",
+    "includedBadge": "נכלל",
+    "unifiedBadge": "אוחד",
+    "notesExcludedCount": "{{count}} הערות לא נכללו"
   },
   "explorer": {
     "title": "סייר ספריית העיון",
@@ -322,7 +326,8 @@ export const he: TranslationSchema = {
     "exportNotesBtn": "ייצא {{count}} רשימות (.jwlibrary)",
     "packaging": "אורז חבילה...",
     "previewBundle": "תצוגה מקדימה ליצוא ({{count}} רשימות)",
-    "untitledNote": "(רשימה ללא כותרת)"
+    "untitledNote": "(רשימה ללא כותרת)",
+    "exportSuccess": "הארכיון הסלקטיבי יוצא בהצלחה!"
   },
   "cloud": {
     "title": "סנכרון ענן ב-Google Drive",

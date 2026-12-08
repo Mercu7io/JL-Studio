@@ -322,7 +322,8 @@ export const vi: TranslationSchema = {
     "exportNotesBtn": "Xuất {{count}} ghi chú (.jwlibrary)",
     "packaging": "Đang đóng gói...",
     "previewBundle": "Xem trước gói xuất ({{count}} ghi chú)",
-    "untitledNote": "(Ghi chú không tiêu đề)"
+    "untitledNote": "(Ghi chú không tiêu đề)",
+    "exportSuccess": "Đã xuất tệp lưu trữ chọn lọc thành công!"
   },
   "cloud": {
     "title": "Đồng bộ Đám mây Google Drive",

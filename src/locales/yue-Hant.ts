@@ -322,7 +322,8 @@ export const yue_Hant: TranslationSchema = {
     "exportNotesBtn": "匯出 {{count}} 條筆記 (.jwlibrary)",
     "packaging": "正在打包...",
     "previewBundle": "匯出預覽 ({{count}} 條筆記)",
-    "untitledNote": "(無標題筆記)"
+    "untitledNote": "(無標題筆記)",
+    "exportSuccess": "已成功匯出精選封存檔！"
   },
   "cloud": {
     "title": "Google 雲端硬碟同步",

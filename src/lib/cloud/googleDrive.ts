@@ -105,9 +105,38 @@ export class GoogleDriveManager {
         resolve();
         return;
       }
-      const existing = document.getElementById('google-gsi-script');
+      const existing = document.getElementById('google-gsi-script') as HTMLScriptElement | null;
       if (existing) {
-        existing.addEventListener('load', () => resolve());
+        let settled = false;
+        const cleanup = () => {
+          existing.removeEventListener('load', onLoad);
+          existing.removeEventListener('error', onError);
+          clearTimeout(timer);
+        };
+        const onLoad = () => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          resolve();
+        };
+        const onError = () => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          reject(new Error('Failed to load Google Identity SDK.'));
+        };
+        const timer = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          if (window.google && window.google.accounts) {
+            resolve();
+          } else {
+            reject(new Error('Timed out loading Google Identity SDK.'));
+          }
+        }, 10000);
+        existing.addEventListener('load', onLoad);
+        existing.addEventListener('error', onError);
         return;
       }
       const script = document.createElement('script');
@@ -122,6 +151,7 @@ export class GoogleDriveManager {
   }
 
   private authSuccessCallback?: (token: string) => void;
+  private authErrorCallback?: (err: Error) => void;
   private sessionExpiredCallback?: () => void;
   private isInitializing = false;
   private isInitialized = false;
@@ -242,15 +272,23 @@ export class GoogleDriveManager {
         scope: this.scope,
         callback: (tokenResponse: any) => {
           if (tokenResponse.error) {
+            const errCb = this.authErrorCallback;
+            this.authErrorCallback = undefined;
             if (tokenResponse.type === 'no_session' || tokenResponse.error === 'user_logged_out' || tokenResponse.error === 'access_denied') {
               this.handleSessionExpired();
-              return;
             }
-            throw tokenResponse;
+            errCb?.(new Error(tokenResponse.error_description || tokenResponse.error || 'Google authentication failed.'));
+            return;
           }
           const expiresIn = Number(tokenResponse.expires_in) || 3599;
           this.saveToken(tokenResponse.access_token, expiresIn);
+          this.authErrorCallback = undefined;
           this.authSuccessCallback?.(this.accessToken!);
+        },
+        error_callback: (err: any) => {
+          const errCb = this.authErrorCallback;
+          this.authErrorCallback = undefined;
+          errCb?.(new Error(err?.message || err?.type || 'Google authentication cancelled or blocked.'));
         },
       });
 
@@ -271,18 +309,23 @@ export class GoogleDriveManager {
     }
   }
 
-  async login(onAuthSuccess?: (token: string) => void): Promise<void> {
+  async login(onAuthSuccess?: (token: string) => void, onAuthError?: (err: Error) => void): Promise<void> {
     if (onAuthSuccess) {
       this.authSuccessCallback = onAuthSuccess;
     }
+    this.authErrorCallback = onAuthError;
     if (!this.clientId) {
-      throw new Error('Google Client ID is missing. Please configure VITE_GOOGLE_CLIENT_ID or GOOGLE_CLIENT_ID in your .env file or Docker environment.');
+      const err = new Error('Google Client ID is missing. Please configure VITE_GOOGLE_CLIENT_ID or GOOGLE_CLIENT_ID in your .env file or Docker environment.');
+      this.authErrorCallback = undefined;
+      throw err;
     }
     if (!this.tokenClient) {
       await this.init(this.authSuccessCallback, this.sessionExpiredCallback);
     }
     if (!this.tokenClient) {
-      throw new Error('Google Drive client is not initialized. Please ensure Google services are accessible.');
+      const err = new Error('Google Drive client is not initialized. Please ensure Google services are accessible.');
+      this.authErrorCallback = undefined;
+      throw err;
     }
     // Explicit user gesture: request access token with prompt: '' (select account/confirm without re-consent if already granted)
     this.tokenClient.requestAccessToken({ prompt: '' });
@@ -415,7 +458,7 @@ export class GoogleDriveManager {
     const fileId = await this.findIndexFile();
     if (fileId) {
       const uploadUrl = `https://www.googleapis.com/upload/drive/v3/files/${fileId}?uploadType=media`;
-      await fetch(uploadUrl, {
+      const res = await fetch(uploadUrl, {
         method: 'PATCH',
         headers: {
           Authorization: `Bearer ${this.accessToken}`,
@@ -423,6 +466,13 @@ export class GoogleDriveManager {
         },
         body: blob,
       });
+      if (!res.ok) {
+        if (res.status === 401) {
+          this.handleSessionExpired();
+          throw new Error('Session expired. Please reconnect to Google Drive.');
+        }
+        throw new Error(`Failed to save cloud index (${res.status}): ${res.statusText}`);
+      }
     } else {
       const metadata = { name: this.indexFileName, parents: [this.folderId] };
       const fileInfo = await this.request('/files', {
@@ -430,7 +480,7 @@ export class GoogleDriveManager {
         body: JSON.stringify(metadata),
       });
       const uploadUrl = `https://www.googleapis.com/upload/drive/v3/files/${fileInfo.id}?uploadType=media`;
-      await fetch(uploadUrl, {
+      const res = await fetch(uploadUrl, {
         method: 'PATCH',
         headers: {
           Authorization: `Bearer ${this.accessToken}`,
@@ -438,6 +488,13 @@ export class GoogleDriveManager {
         },
         body: blob,
       });
+      if (!res.ok) {
+        if (res.status === 401) {
+          this.handleSessionExpired();
+          throw new Error('Session expired. Please reconnect to Google Drive.');
+        }
+        throw new Error(`Failed to save cloud index (${res.status}): ${res.statusText}`);
+      }
     }
   }
 
@@ -625,6 +682,9 @@ export class GoogleDriveManager {
               } catch (e) {
                 reject(new Error('Failed to parse Google Drive response'));
               }
+            } else if (xhr.status === 401) {
+              this.handleSessionExpired();
+              reject(new Error('Session expired. Please reconnect to Google Drive.'));
             } else {
               reject(new Error(`Upload to Google Drive failed: ${xhr.statusText || xhr.status}`));
             }
@@ -645,6 +705,10 @@ export class GoogleDriveManager {
         });
 
         if (!response.ok) {
+          if (response.status === 401) {
+            this.handleSessionExpired();
+            throw new Error('Session expired. Please reconnect to Google Drive.');
+          }
           throw new Error(`Upload to Google Drive failed: ${response.statusText}`);
         }
         uploadedFile = await response.json();
@@ -708,6 +772,10 @@ export class GoogleDriveManager {
       headers: { Authorization: `Bearer ${this.accessToken}` },
     });
     if (!response.ok) {
+      if (response.status === 401) {
+        this.handleSessionExpired();
+        throw new Error('Session expired. Please reconnect to Google Drive.');
+      }
       throw new Error(`Download from Google Drive failed: ${response.statusText}`);
     }
 

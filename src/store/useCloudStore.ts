@@ -25,6 +25,7 @@ interface ICloudState {
   uploadProgress: number | null;
   downloadProgress: number | null;
   cachedEncryptedDownload: { fileId: string; fileName: string; buffer: ArrayBuffer } | null;
+  pendingCloudMergeFiles: { primary: File; secondary: File } | null;
   statusMessage: string;
   error: string | null;
   showCloudModal: boolean;
@@ -52,6 +53,7 @@ interface ICloudState {
   batchDeleteBackups: (fileIds: string[]) => Promise<void>;
   downloadCloudFile: (fileId: string, fileName: string, onProgress?: (pct: number) => void, overridePassword?: string) => Promise<File>;
   clearCachedEncryptedDownload: () => void;
+  setPendingCloudMergeFiles: (files: { primary: File; secondary: File } | null) => void;
   setShowCloudModal: (show: boolean) => void;
   clearError: () => void;
   setDeviceSyncNotificationsEnabled: (enabled: boolean) => void;
@@ -107,6 +109,21 @@ const getInitialNotificationsEnabled = () => {
   }
 };
 
+let statusClearTimer: ReturnType<typeof setTimeout> | null = null;
+const scheduleStatusClear = (set: any, delayMs: number) => {
+  if (statusClearTimer) clearTimeout(statusClearTimer);
+  statusClearTimer = setTimeout(() => {
+    statusClearTimer = null;
+    set({ statusMessage: '' });
+  }, delayMs);
+};
+const cancelStatusClear = () => {
+  if (statusClearTimer) {
+    clearTimeout(statusClearTimer);
+    statusClearTimer = null;
+  }
+};
+
 export const useCloudStore = create<ICloudState>((set, get) => ({
   isConnected: false,
   isSessionExpired: driveManager.isSessionExpired(),
@@ -121,18 +138,28 @@ export const useCloudStore = create<ICloudState>((set, get) => ({
   uploadProgress: null,
   downloadProgress: null,
   cachedEncryptedDownload: null,
+  pendingCloudMergeFiles: null,
   statusMessage: '',
   error: null,
   showCloudModal: false,
   ...loadEncryptionConfig(),
 
   clearCachedEncryptedDownload: () => set({ cachedEncryptedDownload: null }),
+  setPendingCloudMergeFiles: (files) => set({ pendingCloudMergeFiles: files }),
 
   setEncryptionConfig: (enabled: boolean, password: null | string, expiresInMs?: number) => {
-    const passwordExpiresAt = expiresInMs ? Date.now() + expiresInMs : null;
-    const config = { encryptionEnabled: enabled, encryptionPassword: password, passwordExpiresAt };
-    localStorage.setItem(LOCAL_STORAGE_ENC_KEY, JSON.stringify(config));
-    set(config);
+    const hasExpiry = typeof expiresInMs === 'number' && expiresInMs > 0;
+    const passwordExpiresAt = hasExpiry ? Date.now() + expiresInMs : null;
+    // Never persist session-only passwords (expiresInMs === 0) to localStorage
+    const persistedConfig = {
+      encryptionEnabled: enabled,
+      encryptionPassword: hasExpiry ? password : null,
+      passwordExpiresAt,
+    };
+    try {
+      localStorage.setItem(LOCAL_STORAGE_ENC_KEY, JSON.stringify(persistedConfig));
+    } catch (_) {}
+    set({ encryptionEnabled: enabled, encryptionPassword: password, passwordExpiresAt });
   },
 
   setDeviceSyncNotificationsEnabled: (enabled: boolean) => {
@@ -199,6 +226,7 @@ export const useCloudStore = create<ICloudState>((set, get) => ({
       knownCloudShas: [],
       unreadCloudBackupsCount: 0,
       unseenBackups: [],
+      cachedEncryptedDownload: null,
     });
   },
 
@@ -248,6 +276,7 @@ export const useCloudStore = create<ICloudState>((set, get) => ({
   },
     backupCurrentLibrary: async (customName?: string, onProgress?: (percent: number) => void) => {
     try {
+      cancelStatusClear();
       set({ isUploading: true, uploadProgress: 0, statusMessage: 'Preparing backup for Google Drive...' });
       const { useAppStore } = await import('./useAppStore.ts');
       const {
@@ -301,10 +330,15 @@ export const useCloudStore = create<ICloudState>((set, get) => ({
 
       if (!driveManager.isConnected()) {
         await new Promise<void>((resolve, reject) => {
-          driveManager.login(async () => {
-            set({ isConnected: true, isSessionExpired: false, error: null });
-            resolve();
-          }).catch(reject);
+          driveManager
+            .login(
+              async () => {
+                set({ isConnected: true, isSessionExpired: false, error: null });
+                resolve();
+              },
+              (authErr) => reject(authErr)
+            )
+            .catch(reject);
         });
       }
 
@@ -338,7 +372,7 @@ export const useCloudStore = create<ICloudState>((set, get) => ({
 
       await get().refreshBackups();
       set({ isUploading: false, uploadProgress: null, statusMessage: 'Backup uploaded successfully!' });
-      setTimeout(() => set({ statusMessage: '' }), 4000);
+      scheduleStatusClear(set, 4000);
     } catch (err) {
       set({ isUploading: false, uploadProgress: null, error: (err as Error).message, statusMessage: '' });
       throw err;
@@ -353,6 +387,7 @@ export const useCloudStore = create<ICloudState>((set, get) => ({
     summary?: { notesCount?: number; tagsCount?: number; playlistsCount?: number; bookmarksCount?: number }
   ) => {
     try {
+      cancelStatusClear();
       set({ isUploading: true, uploadProgress: 0, statusMessage: 'Uploading to Google Drive (0%)...' });
       let blob: Blob = blobOrFile;
       let name = fileName.endsWith('.jwlibrary') ? fileName : `${fileName}.jwlibrary`;
@@ -370,10 +405,15 @@ export const useCloudStore = create<ICloudState>((set, get) => ({
 
       if (!driveManager.isConnected()) {
         await new Promise<void>((resolve, reject) => {
-          driveManager.login(async () => {
-            set({ isConnected: true, isSessionExpired: false, error: null });
-            resolve();
-          }).catch(reject);
+          driveManager
+            .login(
+              async () => {
+                set({ isConnected: true, isSessionExpired: false, error: null });
+                resolve();
+              },
+              (authErr) => reject(authErr)
+            )
+            .catch(reject);
         });
       }
 
@@ -407,7 +447,7 @@ export const useCloudStore = create<ICloudState>((set, get) => ({
 
       await get().refreshBackups();
       set({ isUploading: false, uploadProgress: null, statusMessage: 'Backup uploaded successfully!' });
-      setTimeout(() => set({ statusMessage: '' }), 4000);
+      scheduleStatusClear(set, 4000);
     } catch (err) {
       set({ isUploading: false, uploadProgress: null, error: (err as Error).message, statusMessage: '' });
       throw err;
@@ -531,6 +571,7 @@ export const useCloudStore = create<ICloudState>((set, get) => ({
       throw new Error('PASSWORD_REQUIRED');
     }
 
+    cancelStatusClear();
     set({ downloadProgress: 0, statusMessage: `Downloading "${fileName}" (0%)...` });
 
     let dataBuffer: ArrayBuffer | Uint8Array;
@@ -567,7 +608,7 @@ export const useCloudStore = create<ICloudState>((set, get) => ({
     }
 
     set({ downloadProgress: null, statusMessage: 'Download complete!' });
-    setTimeout(() => set({ statusMessage: '' }), 3000);
+    scheduleStatusClear(set, 3000);
     return new File([dataBuffer as any], fileName, { type: 'application/zip' });
   },
 
@@ -605,6 +646,10 @@ export const useCloudStore = create<ICloudState>((set, get) => ({
     }
   },
 
-  setShowCloudModal: (show: boolean) => set({ showCloudModal: show }),
+  setShowCloudModal: (show: boolean) =>
+    set((state) => ({
+      showCloudModal: show,
+      ...(show ? {} : { cachedEncryptedDownload: null }),
+    })),
   clearError: () => set({ error: null }),
 }));

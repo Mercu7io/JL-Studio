@@ -93,8 +93,9 @@ export async function openDatabase(bytes?: Uint8Array): Promise<Database> {
  * Checks if a table exists in the database.
  */
 export function tableExists(db: Database, tableName: string): boolean {
+  let stmt: ReturnType<Database['prepare']> | null = null;
   try {
-    const stmt = db.prepare(
+    stmt = db.prepare(
       "SELECT COUNT(*) AS c FROM sqlite_master WHERE type='table' AND name=:name"
     );
     stmt.bind({ ':name': tableName });
@@ -103,10 +104,13 @@ export function tableExists(db: Database, tableName: string): boolean {
       const row = stmt.getAsObject() as { c: number };
       exists = row.c > 0;
     }
-    stmt.free();
     return exists;
   } catch (_) {
     return false;
+  } finally {
+    try {
+      stmt?.free();
+    } catch (_) {}
   }
 }
 
@@ -149,17 +153,21 @@ export function queryAll<T = Record<string, any>>(
   params?: any[] | Record<string, any>
 ): T[] {
   const results: T[] = [];
+  let stmt: ReturnType<Database['prepare']> | null = null;
   try {
-    const stmt = db.prepare(sql);
+    stmt = db.prepare(sql);
     if (params) {
       stmt.bind(sanitizeParams(params) as any);
     }
     while (stmt.step()) {
       results.push(stmt.getAsObject() as unknown as T);
     }
-    stmt.free();
   } catch (err: any) {
     console.warn(`Query error: ${err?.message || err} \nSQL: ${sql}`);
+  } finally {
+    try {
+      stmt?.free();
+    } catch (_) {}
   }
   return results;
 }
@@ -185,10 +193,16 @@ export function execute(
   params?: any[] | Record<string, any>
 ): void {
   if (params) {
-    const stmt = db.prepare(sql);
-    stmt.bind(sanitizeParams(params) as any);
-    stmt.step();
-    stmt.free();
+    let stmt: ReturnType<Database['prepare']> | null = null;
+    try {
+      stmt = db.prepare(sql);
+      stmt.bind(sanitizeParams(params) as any);
+      stmt.step();
+    } finally {
+      try {
+        stmt?.free();
+      } catch (_) {}
+    }
   } else {
     db.run(sql);
   }

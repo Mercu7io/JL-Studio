@@ -322,7 +322,8 @@ export const ar: TranslationSchema = {
     "exportNotesBtn": "تصدير {{count}} ملاحظة (.jwlibrary)",
     "packaging": "جارٍ التجهيز...",
     "previewBundle": "معاينة التصدير ({{count}} ملاحظة)",
-    "untitledNote": "(ملاحظة بدون عنوان)"
+    "untitledNote": "(ملاحظة بدون عنوان)",
+    "exportSuccess": "تم تصدير الأرشيف الانتقائي بنجاح!"
   },
   "cloud": {
     "title": "مزامنة Google Drive السحابية",

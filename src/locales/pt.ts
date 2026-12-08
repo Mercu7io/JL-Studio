@@ -212,7 +212,11 @@ export const pt: TranslationSchema = {
     "noteEdited": "Edited",
     "selectAll": "Include all",
     "deselectAll": "Exclude all",
-    "remergeAction": "Re-merge with changes"
+    "remergeAction": "Re-merge with changes",
+    "excludedBadge": "Excluído",
+    "includedBadge": "Incluído",
+    "unifiedBadge": "Unificado",
+    "notesExcludedCount": "{{count}} nota(s) excluída(s)"
   },
   "explorer": {
     "title": "Explorador da Biblioteca de Estudo",
@@ -322,7 +326,8 @@ export const pt: TranslationSchema = {
     "exportNotesBtn": "Exportar {{count}} notas (.jwlibrary)",
     "packaging": "Empacotando...",
     "previewBundle": "Prévia da exportação ({{count}} notas)",
-    "untitledNote": "(Nota sem título)"
+    "untitledNote": "(Nota sem título)",
+    "exportSuccess": "Arquivo seletivo exportado com sucesso!"
   },
   "cloud": {
     "title": "Sincronização na Nuvem com Google Drive",

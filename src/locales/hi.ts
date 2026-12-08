@@ -322,7 +322,8 @@ export const hi: TranslationSchema = {
     "exportNotesBtn": "{{count}} नोट्स निर्यात करें (.jwlibrary)",
     "packaging": "पैकेजिंग जारी है...",
     "previewBundle": "निर्यात पूर्वावलोकन ({{count}} नोट्स)",
-    "untitledNote": "(शीर्षकहीन नोट)"
+    "untitledNote": "(शीर्षकहीन नोट)",
+    "exportSuccess": "चयनात्मक संग्रह सफलतापूर्वक निर्यात किया गया!"
   },
   "cloud": {
     "title": "Google Drive क्लाउड सिंक",

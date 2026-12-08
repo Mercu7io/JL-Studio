@@ -322,7 +322,8 @@ export const hu: TranslationSchema = {
     "exportNotesBtn": "{{count}} jegyzet exportálása (.jwlibrary)",
     "packaging": "Csomagolás...",
     "previewBundle": "Exportálás előnézete ({{count}} jegyzet)",
-    "untitledNote": "(Névtelen jegyzet)"
+    "untitledNote": "(Névtelen jegyzet)",
+    "exportSuccess": "A szelektív archívum sikeresen exportálva!"
   },
   "cloud": {
     "title": "Google Drive Felhő Szinkronizáció",

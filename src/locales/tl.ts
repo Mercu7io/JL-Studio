@@ -322,7 +322,8 @@ export const tl: TranslationSchema = {
     "exportNotesBtn": "I-export ang {{count}} mga tala (.jwlibrary)",
     "packaging": "Binabalot...",
     "previewBundle": "Preview ng pag-export ({{count}} mga tala)",
-    "untitledNote": "(Walang pamagat na tala)"
+    "untitledNote": "(Walang pamagat na tala)",
+    "exportSuccess": "Matagumpay na na-export ang napiling archive!"
   },
   "cloud": {
     "title": "Google Drive Cloud Sync",

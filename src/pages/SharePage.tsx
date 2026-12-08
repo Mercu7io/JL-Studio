@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
 import { useCloudStore } from '../store/useCloudStore';
-import { queryAll, openDatabase, execute, exportDatabase } from '../lib/jw/sqlite';
+import { queryAll, queryOne, openDatabase, execute, exportDatabase, columnExists } from '../lib/jw/sqlite';
 import { createOrUpdateManifest } from '../lib/jw/manifest';
 import { packageJwLibrary } from '../lib/jw/zip';
 import { INote, ILocation, ITag, ITagMap } from '../lib/jw/types';
@@ -115,12 +115,13 @@ export const SharePage: React.FC = () => {
   const handleExportSelective = async () => {
     if (!activeDb || matchingNotes.length === 0) return;
 
+    let cleanDb: Awaited<ReturnType<typeof openDatabase>> | null = null;
     try {
       setIsExporting(true);
       setExportComplete(false);
 
       // Create a fresh clean SQLite database in-memory
-      const cleanDb = await openDatabase();
+      cleanDb = await openDatabase();
 
       // Recreate exact schema from the active database to ensure JW Library compatibility
       const schemaRows = queryAll<{ sql: string }>(
@@ -148,6 +149,8 @@ export const SharePage: React.FC = () => {
         `SELECT * FROM Note WHERE NoteId IN (${idList})`
       );
 
+      const hasSpecialty = columnExists(cleanDb, 'Location', 'Specialty');
+      const hasEdition = columnExists(cleanDb, 'Location', 'Edition');
       const locationIdMap = new Map<number, number>();
       const tagIdMap = new Map<number, number>();
 
@@ -163,28 +166,68 @@ export const SharePage: React.FC = () => {
               { ':id': note.LocationId }
             )[0];
             if (loc) {
-              execute(
-                cleanDb,
-                `INSERT INTO Location (BookNumber, ChapterNumber, DocumentId, Track, IssueTagNumber, KeySymbol, MepsLanguage, Type, Title)
-                 VALUES (:b, :c, :d, :tr, :i, :k, :m, :ty, :t)`,
-                {
-                  ':b': loc.BookNumber,
-                  ':c': loc.ChapterNumber,
-                  ':d': loc.DocumentId,
-                  ':tr': loc.Track,
+              // Check UNIQUE(BookNumber, ChapterNumber, KeySymbol, MepsLanguage, Type) if all 5 are non-null
+              let existingCleanLoc: { LocationId: number } | null = null;
+              if (
+                loc.BookNumber != null &&
+                loc.ChapterNumber != null &&
+                loc.KeySymbol != null &&
+                loc.MepsLanguage != null &&
+                loc.Type != null
+              ) {
+                existingCleanLoc = queryOne<{ LocationId: number }>(
+                  cleanDb,
+                  `SELECT LocationId FROM Location
+                   WHERE BookNumber = :b AND ChapterNumber = :c AND KeySymbol = :k AND MepsLanguage = :m AND Type = :ty
+                   LIMIT 1`,
+                  {
+                    ':b': loc.BookNumber,
+                    ':c': loc.ChapterNumber,
+                    ':k': loc.KeySymbol,
+                    ':m': loc.MepsLanguage,
+                    ':ty': loc.Type,
+                  }
+                );
+              }
+              if (existingCleanLoc) {
+                cleanLocId = existingCleanLoc.LocationId;
+                locationIdMap.set(note.LocationId, cleanLocId);
+              } else {
+                const cols = ['BookNumber', 'ChapterNumber', 'DocumentId', 'Track', 'IssueTagNumber', 'KeySymbol', 'MepsLanguage', 'Type', 'Title'];
+                const vals = [':b', ':c', ':d', ':tr', ':i', ':k', ':m', ':ty', ':t'];
+                const params: Record<string, any> = {
+                  ':b': loc.BookNumber ?? null,
+                  ':c': loc.ChapterNumber ?? null,
+                  ':d': loc.DocumentId ?? null,
+                  ':tr': loc.Track ?? null,
                   ':i': loc.IssueTagNumber ?? 0,
-                  ':k': loc.KeySymbol,
-                  ':m': loc.MepsLanguage ?? 0,
+                  ':k': loc.KeySymbol ?? null,
+                  ':m': loc.MepsLanguage ?? null,
                   ':ty': loc.Type ?? 0,
-                  ':t': loc.Title,
+                  ':t': loc.Title ?? null,
+                };
+                if (hasSpecialty) {
+                  cols.push('Specialty');
+                  vals.push(':spec');
+                  params[':spec'] = loc.Specialty ?? null;
                 }
-              );
-              const lastLocRow = queryAll<{ id: number }>(
-                cleanDb,
-                'SELECT last_insert_rowid() AS id'
-              )[0];
-              cleanLocId = lastLocRow?.id || null;
-              if (cleanLocId) locationIdMap.set(note.LocationId, cleanLocId);
+                if (hasEdition) {
+                  cols.push('Edition');
+                  vals.push(':ed');
+                  params[':ed'] = loc.Edition ?? null;
+                }
+                execute(
+                  cleanDb,
+                  `INSERT INTO Location (${cols.join(', ')}) VALUES (${vals.join(', ')})`,
+                  params
+                );
+                const lastLocRow = queryAll<{ id: number }>(
+                  cleanDb,
+                  'SELECT last_insert_rowid() AS id'
+                )[0];
+                cleanLocId = lastLocRow?.id || null;
+                if (cleanLocId) locationIdMap.set(note.LocationId, cleanLocId);
+              }
             }
           }
         }
@@ -203,7 +246,7 @@ export const SharePage: React.FC = () => {
             ':lm': note.LastModified,
             ':cr': note.Created,
             ':bt': note.BlockType ?? 0,
-            ':bi': note.BlockIdentifier,
+            ':bi': note.BlockType === 0 ? null : (note.BlockIdentifier ?? null),
           }
         );
         const newNoteRow = queryAll<{ id: number }>(
@@ -258,7 +301,6 @@ export const SharePage: React.FC = () => {
       }
 
       const cleanBytes = exportDatabase(cleanDb);
-      cleanDb.close();
 
       const selectiveManifest = await createOrUpdateManifest(cleanBytes, activeManifest, {
         name: exportName || 'Shared Study Notes',
@@ -274,14 +316,20 @@ export const SharePage: React.FC = () => {
       a.download = `${exportName.replace(/[^a-z0-9_\-]/gi, '_')}.jwlibrary`;
       document.body.appendChild(a);
       a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
+      setTimeout(() => {
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+      }, 150);
 
       setIsExporting(false);
       setExportComplete(true);
     } catch (err) {
       setIsExporting(false);
       alert('Failed to export selective package: ' + (err as Error).message);
+    } finally {
+      try {
+        cleanDb?.close();
+      } catch (_) {}
     }
   };
 
@@ -449,6 +497,13 @@ export const SharePage: React.FC = () => {
           <span>{isExporting ? t('share.packaging') : t('share.exportNotesBtn', { count: matchingNotes.length })}</span>
         </button>
       </div>
+
+      {exportComplete && (
+        <div className="border border-emerald-500/40 bg-emerald-500/10 rounded-xl p-4 flex items-center space-x-3 text-xs text-emerald-700 dark:text-emerald-300 font-semibold">
+          <CheckCircle2 className="w-4 h-4 text-emerald-500 flex-shrink-0" />
+          <span>{t('share.exportSuccess', 'Selective archive exported successfully!')}</span>
+        </div>
+      )}
 
       {/* ── PREVIEW OF MATCHING NOTES ──────────────────────────────────── */}
       <div className="space-y-3">

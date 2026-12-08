@@ -322,7 +322,8 @@ export const ko: TranslationSchema = {
     "exportNotesBtn": "{{count}}개의 메모 내보내기 (.jwlibrary)",
     "packaging": "패키징 중...",
     "previewBundle": "내보내기 미리보기 ({{count}}개 메모)",
-    "untitledNote": "(제목 없는 메모)"
+    "untitledNote": "(제목 없는 메모)",
+    "exportSuccess": "선택한 아카이브를 성공적으로 내보냈습니다!"
   },
   "cloud": {
     "title": "Google 드라이브 클라우드 동기화",
