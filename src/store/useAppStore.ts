@@ -156,19 +156,21 @@ export const useAppStore = create<IAppState>((set, get) => ({
     extraFiles?: Map<string, Uint8Array>,
     fileOrBlob?: File | Blob
   ) => {
+    let newDb: Database | null = null;
     try {
       set({ isLoading: true, loadingMessage: 'Reloading updated database...' });
-      const newDb = await openDatabase(dbBytes);
-      const prevDb = get().activeDb;
-      if (prevDb) {
-        try {
-          prevDb.close();
-        } catch (_) {}
-      }
+      newDb = await openDatabase(dbBytes);
 
       const finalManifest = manifest || get().activeManifest;
       if (!finalManifest) {
         throw new Error('No active manifest to update.');
+      }
+
+      const prevDb = get().activeDb;
+      if (prevDb && prevDb !== newDb) {
+        try {
+          prevDb.close();
+        } catch (_) {}
       }
 
       const finalExtraFiles = extraFiles !== undefined ? extraFiles : get().extraFiles;
@@ -191,7 +193,13 @@ export const useAppStore = create<IAppState>((set, get) => ({
         isLoading: false,
         loadingMessage: '',
       });
+      newDb = null; // ownership transferred to store
     } catch (err) {
+      if (newDb) {
+        try {
+          newDb.close();
+        } catch (_) {}
+      }
       set({
         isLoading: false,
         loadingMessage: '',

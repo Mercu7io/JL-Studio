@@ -322,7 +322,8 @@ export const ro: TranslationSchema = {
     "exportNotesBtn": "Exportă {{count}} notițe (.jwlibrary)",
     "packaging": "Se împachetează...",
     "previewBundle": "Previzualizare export ({{count}} notițe)",
-    "untitledNote": "(Notiță fără titlu)"
+    "untitledNote": "(Notiță fără titlu)",
+    "exportSuccess": "Arhiva selectivă a fost exportată cu succes!"
   },
   "cloud": {
     "title": "Sincronizare Cloud Google Drive",

@@ -212,7 +212,11 @@ export const zh_Hans: TranslationSchema = {
     "noteEdited": "Edited",
     "selectAll": "Include all",
     "deselectAll": "Exclude all",
-    "remergeAction": "Re-merge with changes"
+    "remergeAction": "Re-merge with changes",
+    "excludedBadge": "已排除",
+    "includedBadge": "已包含",
+    "unifiedBadge": "已合并",
+    "notesExcludedCount": "已排除 {{count}} 条笔记"
   },
   "explorer": {
     "title": "研读资料库探索器",
@@ -322,7 +326,8 @@ export const zh_Hans: TranslationSchema = {
     "exportNotesBtn": "导出 {{count}} 条笔记 (.jwlibrary)",
     "packaging": "正在打包...",
     "previewBundle": "导出预览 ({{count}} 条笔记)",
-    "untitledNote": "(无标题笔记)"
+    "untitledNote": "(无标题笔记)",
+    "exportSuccess": "已成功导出选定备份！"
   },
   "cloud": {
     "title": "Google 云端硬盘同步",

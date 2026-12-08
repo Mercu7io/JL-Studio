@@ -211,6 +211,10 @@ export const en = {
     selectAll: 'Include all',
     deselectAll: 'Exclude all',
     remergeAction: 'Re-synthesize with changes',
+    excludedBadge: 'Excluded',
+    includedBadge: 'Included',
+    unifiedBadge: 'Unified',
+    notesExcludedCount: '{{count}} note(s) excluded',
   },
   explorer: {
     title: 'Research Vault',
@@ -321,6 +325,7 @@ export const en = {
     packaging: 'Packaging...',
     previewBundle: 'Previewing Export Bundle ({{count}} notes)',
     untitledNote: '(Untitled Note)',
+    exportSuccess: 'Selective archive exported successfully!',
   },
   cloud: {
     title: 'Google Drive Cloud Storage',

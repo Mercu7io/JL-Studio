@@ -212,7 +212,11 @@ export const ja: TranslationSchema = {
     "noteEdited": "Edited",
     "selectAll": "Include all",
     "deselectAll": "Exclude all",
-    "remergeAction": "Re-merge with changes"
+    "remergeAction": "Re-merge with changes",
+    "excludedBadge": "除外",
+    "includedBadge": "対象",
+    "unifiedBadge": "統合済み",
+    "notesExcludedCount": "{{count}}件のメモを除外"
   },
   "explorer": {
     "title": "研究ライブラリエクスプローラー",
@@ -322,7 +326,8 @@ export const ja: TranslationSchema = {
     "exportNotesBtn": "{{count}} 件のメモを書き出す (.jwlibrary)",
     "packaging": "パッケージ化中...",
     "previewBundle": "書き出しプレビュー ({{count}} 件のメモ)",
-    "untitledNote": "(無題のメモ)"
+    "untitledNote": "(無題のメモ)",
+    "exportSuccess": "選択したアーカイブをエクスポートしました！"
   },
   "cloud": {
     "title": "Google ドライブ クラウド同期",

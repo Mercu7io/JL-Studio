@@ -322,7 +322,8 @@ export const sv: TranslationSchema = {
     "exportNotesBtn": "Exportera {{count}} anteckningar (.jwlibrary)",
     "packaging": "Paketerar...",
     "previewBundle": "Förhandsvisning av export ({{count}} anteckningar)",
-    "untitledNote": "(Namnlös anteckning)"
+    "untitledNote": "(Namnlös anteckning)",
+    "exportSuccess": "Selektivt arkiv exporterat!"
   },
   "cloud": {
     "title": "Google Drive Molnsynkronisering",

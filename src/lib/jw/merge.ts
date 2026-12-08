@@ -39,6 +39,7 @@ import {
 import { createOrUpdateManifest } from './manifest.ts';
 import { packageJwLibrary } from './zip.ts';
 import { runHealthChecks, applyHealthFix } from './doctor.ts';
+import { ensurePlaylistTables, mergeIndependentMedia, mergePlaylistItems } from './playlistMerge.ts';
 
 export interface IMergeResult {
   mergedBlob: Blob;
@@ -103,36 +104,60 @@ export async function mergeJwLibraries(
   });
 
   const mainDb = await openDatabase(primaryDbBytes);
+  let mainDbClosed = false;
 
-  // Disable aggressive foreign key enforcement to safely handle JW Library's benign FK anomalies
   try {
-    mainDb.run('PRAGMA foreign_keys = OFF;');
-  } catch (_) {}
+    // Disable aggressive foreign key enforcement to safely handle JW Library's benign FK anomalies
+    try {
+      mainDb.run('PRAGMA foreign_keys = OFF;');
+    } catch (_) {}
 
-  // Helper for generating UUIDs
-  const generateGuid = () => {
-    if (typeof crypto !== 'undefined' && crypto.randomUUID) {
-      return crypto.randomUUID();
+    // Case-insensitive lookup maps for conflict resolutions
+    const normalizedConflictResolutions = new Map<string, 'both' | 'a' | 'b'>();
+    if (options.conflictResolutions) {
+      for (const [k, v] of Object.entries(options.conflictResolutions)) {
+        if (k) normalizedConflictResolutions.set(k.trim().toLowerCase(), v);
+      }
     }
-    return 'jlib-' + Math.random().toString(36).substring(2, 15) + Date.now().toString(36);
-  };
+    const normalizedConflictTargets = new Map<string, string>();
+    if (options.conflictTargetGuids) {
+      for (const [k, v] of Object.entries(options.conflictTargetGuids)) {
+        if (k && v) normalizedConflictTargets.set(k.trim().toLowerCase(), v);
+      }
+    }
 
-  const totalSecondaries = secondaryFiles.length;
-  const secShare = 65 / (totalSecondaries || 1);
+    // Track extra media files across primary + secondaries without overwriting primary or adding orphaned duplicates
+    const mergedExtraFiles = new Map<string, Uint8Array>();
+    if (primaryExtraFiles) {
+      for (const [k, v] of primaryExtraFiles.entries()) mergedExtraFiles.set(k, v);
+    }
 
-  for (let sIdx = 0; sIdx < totalSecondaries; sIdx++) {
-    const sec = secondaryFiles[sIdx];
-    const secName = sec.name || `Secondary #${sIdx + 1}`;
-    const secBase = 5 + sIdx * secShare;
+    // Helper for generating UUIDs
+    const generateGuid = () => {
+      if (typeof crypto !== 'undefined' && crypto.randomUUID) {
+        return crypto.randomUUID();
+      }
+      return 'jlib-' + Math.random().toString(36).substring(2, 15) + Date.now().toString(36);
+    };
 
-    onProgress?.({
-      current: Math.round(secBase + secShare * 0.05),
-      total: 100,
-      stage: `Mapping verse locations (${sIdx + 1}/${totalSecondaries})...`,
-      details: secName,
-    });
+    const totalSecondaries = secondaryFiles.length;
+    const secShare = 65 / (totalSecondaries || 1);
 
-    const secDb = await openDatabase(sec.dbBytes);
+    for (let sIdx = 0; sIdx < totalSecondaries; sIdx++) {
+      const sec = secondaryFiles[sIdx];
+      const secName = sec.name || `Secondary #${sIdx + 1}`;
+      const secBase = 5 + sIdx * secShare;
+
+      onProgress?.({
+        current: Math.round(secBase + secShare * 0.05),
+        total: 100,
+        stage: `Mapping verse locations (${sIdx + 1}/${totalSecondaries})...`,
+        details: secName,
+      });
+
+      const secDb = await openDatabase(sec.dbBytes);
+      const skippedSecFilePaths = new Set<string>();
+      try {
 
     // ── 1. Map & Merge Locations ───────────────────────────────────────────
     const locationMap = new Map<number, number>(); // secLocId -> mainLocId
@@ -172,8 +197,37 @@ export async function mergeJwLibraries(
           ...(hasSpecialty ? { ':spec': loc.Specialty ?? '' } : {}),
         });
 
-        if (match) {
-          locationMap.set(loc.LocationId, match.LocationId);
+        let resolvedMatch = match;
+        // Fallback check against UNIQUE(BookNumber, ChapterNumber, KeySymbol, MepsLanguage, Type) when all 5 are non-null
+        if (
+          !resolvedMatch &&
+          loc.BookNumber != null &&
+          loc.ChapterNumber != null &&
+          loc.KeySymbol != null &&
+          loc.MepsLanguage != null &&
+          loc.Type != null
+        ) {
+          resolvedMatch = queryOne<{ LocationId: number }>(
+            mainDb,
+            `SELECT LocationId FROM Location
+             WHERE BookNumber = :book
+               AND ChapterNumber = :chap
+               AND KeySymbol = :key
+               AND MepsLanguage = :meps
+               AND Type = :type
+             LIMIT 1`,
+            {
+              ':book': loc.BookNumber,
+              ':chap': loc.ChapterNumber,
+              ':key': loc.KeySymbol,
+              ':meps': loc.MepsLanguage,
+              ':type': loc.Type,
+            }
+          );
+        }
+
+        if (resolvedMatch) {
+          locationMap.set(loc.LocationId, resolvedMatch.LocationId);
         } else {
           // Insert new location into mainDb
           const cols = ['BookNumber', 'ChapterNumber', 'DocumentId', 'Track', 'IssueTagNumber', 'KeySymbol', 'MepsLanguage', 'Type', 'Title'];
@@ -291,7 +345,9 @@ export async function mergeJwLibraries(
 
         if (match) {
           tagMap.set(tag.TagId, match.TagId);
-          details.consolidatedTags.push({ name: finalTagName, action: 'merged' });
+          if ((tag.Type ?? 1) === 1) {
+            details.consolidatedTags.push({ name: finalTagName, action: 'merged' });
+          }
         } else {
           execute(
             mainDb,
@@ -302,7 +358,9 @@ export async function mergeJwLibraries(
           if (newIdRow) {
             tagMap.set(tag.TagId, newIdRow.id);
             stats.tagsAdded++;
-            details.consolidatedTags.push({ name: finalTagName, action: 'created' });
+            if ((tag.Type ?? 1) === 1) {
+              details.consolidatedTags.push({ name: finalTagName, action: 'created' });
+            }
           }
         }
       }
@@ -482,6 +540,7 @@ export async function mergeJwLibraries(
 
         const btClause = hasBt ? 'AND IFNULL(BlockType, -1) = :bt' : '';
         const biClause = hasBi ? 'AND IFNULL(BlockIdentifier, -1) = :bi' : '';
+        const effectiveBi = note.BlockType === 0 ? null : (note.BlockIdentifier ?? null);
 
         // Duplicate Check: Same trimmed Title, Content, and Anchor
         const dupMatch = queryOne<{ NoteId: number }>(
@@ -498,7 +557,7 @@ export async function mergeJwLibraries(
             ':c': (effectiveContent || '').trim(),
             ':l': mappedLocId ?? -1,
             ...(hasBt ? { ':bt': note.BlockType ?? -1 } : {}),
-            ...(hasBi ? { ':bi': note.BlockIdentifier ?? -1 } : {}),
+            ...(hasBi ? { ':bi': effectiveBi ?? -1 } : {}),
           }
         );
 
@@ -515,22 +574,50 @@ export async function mergeJwLibraries(
             action: 'unified',
           });
         } else {
-          // Respect explicit conflict resolution if configured
-          const conflictChoice = options.conflictResolutions?.[note.Guid];
+          // Respect explicit conflict resolution if configured (case-insensitive GUID lookup)
+          const cleanSecGuid = (note.Guid || '').trim().toLowerCase();
+          const conflictChoice = normalizedConflictResolutions.get(cleanSecGuid);
           if (conflictChoice === 'a') {
             // Discard secondary note, keep primary
             continue;
           }
           if (conflictChoice === 'b') {
-            // Overwrite primary with secondary
-            const existingInMain = queryOne<{ NoteId: number }>(mainDb, 'SELECT NoteId FROM Note WHERE Guid = :guid', { ':guid': note.Guid });
+            // Overwrite primary with secondary (supporting both same-GUID and anchor/title-matched conflicts)
+            const targetPrimaryGuid = normalizedConflictTargets.get(cleanSecGuid) || note.Guid;
+            const existingInMain = queryOne<{ NoteId: number }>(
+              mainDb,
+              'SELECT NoteId FROM Note WHERE Guid = :guid COLLATE NOCASE LIMIT 1',
+              { ':guid': targetPrimaryGuid }
+            );
             if (existingInMain) {
-              execute(mainDb, 'UPDATE Note SET Content = :c, Title = :t, LastModified = :lm WHERE NoteId = :id', {
+              const updateCols = ['Content = :c', 'Title = :t', 'LastModified = :lm'];
+              const updateParams: Record<string, any> = {
                 ':c': effectiveContent ?? null,
                 ':t': effectiveTitle ?? null,
                 ':lm': note.LastModified || new Date().toISOString(),
                 ':id': existingInMain.NoteId,
-              });
+              };
+              if (mappedMarkId !== null && mappedMarkId !== undefined) {
+                updateCols.push('UserMarkId = :um');
+                updateParams[':um'] = mappedMarkId;
+              }
+              if (mappedLocId !== null && mappedLocId !== undefined) {
+                updateCols.push('LocationId = :loc');
+                updateParams[':loc'] = mappedLocId;
+                if (hasBt) {
+                  updateCols.push('BlockType = :bt');
+                  updateParams[':bt'] = note.BlockType ?? 0;
+                }
+                if (hasBi) {
+                  updateCols.push('BlockIdentifier = :bi');
+                  updateParams[':bi'] = effectiveBi;
+                }
+              }
+              execute(
+                mainDb,
+                `UPDATE Note SET ${updateCols.join(', ')} WHERE NoteId = :id`,
+                updateParams
+              );
               noteMap.set(note.NoteId, existingInMain.NoteId);
               notesToTagWithSecondary.push(existingInMain.NoteId);
               stats.notesMerged++;
@@ -550,7 +637,7 @@ export async function mergeJwLibraries(
           // Check GUID collision
           const guidExists = queryOne<{ c: number }>(
             mainDb,
-            'SELECT COUNT(*) AS c FROM Note WHERE Guid = :guid',
+            'SELECT COUNT(*) AS c FROM Note WHERE Guid = :guid COLLATE NOCASE',
             { ':guid': note.Guid }
           );
           const finalGuid =
@@ -671,6 +758,8 @@ export async function mergeJwLibraries(
         // Resolve slot collision safely within valid range 0..9
         let targetSlot = bm.Slot;
         const slotTaken =
+          targetSlot == null ||
+          targetSlot < 0 ||
           targetSlot >= 10 ||
           (queryOne<{ c: number }>(
             mainDb,
@@ -779,6 +868,8 @@ export async function mergeJwLibraries(
     }
 
     // ── 8. Merge Playlists & Independent Media ─────────────────────────────
+    ensurePlaylistTables(mainDb, secDb);
+
     // Seed PlaylistItemAccuracy if needed to satisfy FK references
     if (tableExists(mainDb, 'PlaylistItemAccuracy')) {
       execute(
@@ -787,175 +878,26 @@ export async function mergeJwLibraries(
       );
     }
 
-    const mediaMap = new Map<number, number>(); // secMediaId -> mainMediaId
-    if (tableExists(secDb, 'IndependentMedia') && tableExists(mainDb, 'IndependentMedia')) {
-      const secMedias = queryAll<any>(secDb, 'SELECT * FROM IndependentMedia');
-      for (const media of secMedias) {
-        const dup = queryOne<{ IndependentMediaId: number }>(
-          mainDb,
-          'SELECT IndependentMediaId FROM IndependentMedia WHERE FilePath = :f OR Hash = :h LIMIT 1',
-          { ':h': media.Hash, ':f': media.FilePath }
-        );
-        if (dup) {
-          mediaMap.set(media.IndependentMediaId, dup.IndependentMediaId);
-        } else {
-          execute(
-            mainDb,
-            'INSERT OR IGNORE INTO IndependentMedia (OriginalFilename, FilePath, MimeType, Hash) VALUES (:o, :f, :m, :h)',
-            { ':o': media.OriginalFilename, ':f': media.FilePath, ':m': media.MimeType, ':h': media.Hash }
-          );
-          const newIdRow = queryOne<{ id: number }>(mainDb, 'SELECT last_insert_rowid() AS id');
-          if (newIdRow) mediaMap.set(media.IndependentMediaId, newIdRow.id);
+    const { mediaMap, mediaFilePathMap, skippedSecFilePaths } = mergeIndependentMedia(mainDb, secDb);
+
+    if (sec.extraFiles) {
+      for (const [k, v] of sec.extraFiles.entries()) {
+        if (!skippedSecFilePaths.has(k) && !mergedExtraFiles.has(k)) {
+          mergedExtraFiles.set(k, v);
         }
       }
     }
 
-    const playlistMap = new Map<number, number>(); // secPlaylistItemId -> mainPlaylistItemId
-    if (tableExists(secDb, 'PlaylistItem') && tableExists(mainDb, 'PlaylistItem')) {
-      const secPlaylists = queryAll<any>(secDb, 'SELECT * FROM PlaylistItem');
-      for (const pl of secPlaylists) {
-        // Validate thumbnail path exists in IndependentMedia to satisfy FK constraint
-        const thumbValid = pl.ThumbnailFilePath
-          ? queryOne(mainDb, 'SELECT 1 FROM IndependentMedia WHERE FilePath = :f LIMIT 1', { ':f': pl.ThumbnailFilePath })
-          : null;
-        const finalThumb = thumbValid ? pl.ThumbnailFilePath : null;
-
-        // Check if identical playlist item already exists in mainDb
-        const existingPl = queryOne<{ PlaylistItemId: number }>(
-          mainDb,
-          `SELECT PlaylistItemId FROM PlaylistItem 
-           WHERE IFNULL(Label, '') = :l 
-             AND IFNULL(StartTrimOffsetTicks, -1) = :s 
-             AND IFNULL(EndTrimOffsetTicks, -1) = :e 
-             AND Accuracy = :a 
-             AND EndAction = :ea 
-             AND IFNULL(ThumbnailFilePath, '') = :t 
-           LIMIT 1`,
-          {
-            ':l': pl.Label ?? '',
-            ':s': pl.StartTrimOffsetTicks ?? -1,
-            ':e': pl.EndTrimOffsetTicks ?? -1,
-            ':a': pl.Accuracy ?? 1,
-            ':ea': pl.EndAction ?? 0,
-            ':t': finalThumb ?? '',
-          }
-        );
-
-        if (existingPl) {
-          playlistMap.set(pl.PlaylistItemId, existingPl.PlaylistItemId);
-          continue;
-        }
-
-        execute(
-          mainDb,
-          'INSERT INTO PlaylistItem (Label, StartTrimOffsetTicks, EndTrimOffsetTicks, Accuracy, EndAction, ThumbnailFilePath) VALUES (:l, :s, :e, :a, :ea, :t)',
-          {
-            ':l': pl.Label,
-            ':s': pl.StartTrimOffsetTicks ?? null,
-            ':e': pl.EndTrimOffsetTicks ?? null,
-            ':a': pl.Accuracy ?? 1,
-            ':ea': pl.EndAction ?? 0,
-            ':t': finalThumb,
-          }
-        );
-        const newIdRow = queryOne<{ id: number }>(mainDb, 'SELECT last_insert_rowid() AS id');
-        if (newIdRow) {
-          playlistMap.set(pl.PlaylistItemId, newIdRow.id);
-          stats.playlistsMerged++;
-          details.mergedPlaylists.push({
-            name: pl.Label || 'Playlist item',
-          });
-
-          // PlaylistItemIndependentMediaMap
-          if (tableExists(secDb, 'PlaylistItemIndependentMediaMap') && tableExists(mainDb, 'PlaylistItemIndependentMediaMap')) {
-            const secMediaMaps = queryAll<any>(secDb, 'SELECT * FROM PlaylistItemIndependentMediaMap WHERE PlaylistItemId = :pid', { ':pid': pl.PlaylistItemId });
-            for (const mm of secMediaMaps) {
-              const mappedMediaId = mediaMap.get(mm.IndependentMediaId);
-              if (mappedMediaId) {
-                execute(
-                  mainDb,
-                  'INSERT OR IGNORE INTO PlaylistItemIndependentMediaMap (PlaylistItemId, IndependentMediaId, DurationTicks) VALUES (:pid, :mid, :d)',
-                  { ':pid': newIdRow.id, ':mid': mappedMediaId, ':d': mm.DurationTicks ?? 0 }
-                );
-              }
-            }
-          }
-
-          // PlaylistItemLocationMap
-          if (tableExists(secDb, 'PlaylistItemLocationMap') && tableExists(mainDb, 'PlaylistItemLocationMap')) {
-            const secLocMaps = queryAll<any>(secDb, 'SELECT * FROM PlaylistItemLocationMap WHERE PlaylistItemId = :pid', { ':pid': pl.PlaylistItemId });
-            for (const lm of secLocMaps) {
-              const mappedLocId = locationMap.get(lm.LocationId);
-              if (mappedLocId) {
-                execute(
-                  mainDb,
-                  'INSERT OR IGNORE INTO PlaylistItemLocationMap (PlaylistItemId, LocationId, MajorMultimediaType, BaseDurationTicks) VALUES (:pid, :lid, :m, :b)',
-                  { ':pid': newIdRow.id, ':lid': mappedLocId, ':m': lm.MajorMultimediaType ?? 0, ':b': lm.BaseDurationTicks ?? null }
-                );
-              }
-            }
-          }
-
-          // PlaylistItemMarker
-          const markerMap = new Map<number, number>();
-          if (tableExists(secDb, 'PlaylistItemMarker') && tableExists(mainDb, 'PlaylistItemMarker')) {
-            const secMarkers = queryAll<any>(secDb, 'SELECT * FROM PlaylistItemMarker WHERE PlaylistItemId = :pid', { ':pid': pl.PlaylistItemId });
-            for (const mk of secMarkers) {
-              execute(
-                mainDb,
-                'INSERT INTO PlaylistItemMarker (PlaylistItemId, Label, StartTimeTicks, DurationTicks, EndTransitionDurationTicks) VALUES (:pid, :l, :s, :d, :e)',
-                {
-                  ':pid': newIdRow.id,
-                  ':l': mk.Label,
-                  ':s': mk.StartTimeTicks ?? 0,
-                  ':d': mk.DurationTicks ?? 0,
-                  ':e': mk.EndTransitionDurationTicks ?? 0,
-                }
-              );
-              const newMkRow = queryOne<{ id: number }>(mainDb, 'SELECT last_insert_rowid() AS id');
-              if (newMkRow) markerMap.set(mk.PlaylistItemMarkerId, newMkRow.id);
-            }
-          }
-
-          // PlaylistItemMarkerBibleVerseMap & PlaylistItemMarkerParagraphMap (scoped to current playlist markers)
-          if (markerMap.size > 0) {
-            if (tableExists(secDb, 'PlaylistItemMarkerBibleVerseMap') && tableExists(mainDb, 'PlaylistItemMarkerBibleVerseMap')) {
-              for (const [secMkId, mainMkId] of markerMap.entries()) {
-                const secVerseMaps = queryAll<any>(
-                  secDb,
-                  'SELECT * FROM PlaylistItemMarkerBibleVerseMap WHERE PlaylistItemMarkerId = :mid',
-                  { ':mid': secMkId }
-                );
-                for (const vm of secVerseMaps) {
-                  execute(
-                    mainDb,
-                    'INSERT OR IGNORE INTO PlaylistItemMarkerBibleVerseMap (PlaylistItemMarkerId, VerseId) VALUES (:mid, :vid)',
-                    { ':mid': mainMkId, ':vid': vm.VerseId }
-                  );
-                }
-              }
-            }
-
-            if (tableExists(secDb, 'PlaylistItemMarkerParagraphMap') && tableExists(mainDb, 'PlaylistItemMarkerParagraphMap')) {
-              for (const [secMkId, mainMkId] of markerMap.entries()) {
-                const secParaMaps = queryAll<any>(
-                  secDb,
-                  'SELECT * FROM PlaylistItemMarkerParagraphMap WHERE PlaylistItemMarkerId = :mid',
-                  { ':mid': secMkId }
-                );
-                for (const pm of secParaMaps) {
-                  execute(
-                    mainDb,
-                    'INSERT OR IGNORE INTO PlaylistItemMarkerParagraphMap (PlaylistItemMarkerId, MepsDocumentId, ParagraphIndex, MarkerIndexWithinParagraph) VALUES (:mid, :meps, :pi, :mi)',
-                    { ':mid': mainMkId, ':meps': pm.MepsDocumentId, ':pi': pm.ParagraphIndex, ':mi': pm.MarkerIndexWithinParagraph }
-                  );
-                }
-              }
-            }
-          }
-        }
-      }
-    }
+    const playlistMap = mergePlaylistItems(
+      mainDb,
+      secDb,
+      tagMap,
+      locationMap,
+      mediaMap,
+      mediaFilePathMap,
+      stats,
+      details
+    );
 
     // ── 9. Merge TagMap ────────────────────────────────────────────────────
     if (tableExists(secDb, 'TagMap') && tableExists(mainDb, 'TagMap')) {
@@ -965,9 +907,9 @@ export async function mergeJwLibraries(
         const mappedTagId = tagMap.get(tm.TagId);
         if (!mappedTagId) continue;
 
-        const mappedNoteId = tm.NoteId ? noteMap.get(tm.NoteId) : null;
-        const mappedLocId = tm.LocationId ? locationMap.get(tm.LocationId) : null;
-        const mappedPlaylistId = tm.PlaylistItemId ? playlistMap.get(tm.PlaylistItemId) : null;
+        const mappedNoteId = tm.NoteId != null ? noteMap.get(tm.NoteId) : null;
+        const mappedLocId = tm.LocationId != null ? locationMap.get(tm.LocationId) : null;
+        const mappedPlaylistId = tm.PlaylistItemId != null ? playlistMap.get(tm.PlaylistItemId) : null;
 
         // Validate exactly one target is present to fulfill TagMap CHECK constraint
         const hasNote = mappedNoteId !== null && mappedNoteId !== undefined;
@@ -1079,100 +1021,102 @@ export async function mergeJwLibraries(
       }
     }
 
-    secDb.close();
-  }
-
-  // ── 8. Optional Doctor Health Checks & Clean ─────────────────────────────
-  if (options.doctorCheck) {
-    onProgress?.({
-      current: 72,
-      total: 100,
-      stage: 'Running Library Doctor diagnostics...',
-    });
-    for (let pass = 0; pass < 3; pass++) {
-      const healthIssues = runHealthChecks(mainDb);
-      let fixedAny = false;
-      for (const issue of healthIssues) {
-        if (issue.count > 0 && issue.canFix) {
-          applyHealthFix(mainDb, issue.key, issue.affectedIds);
-          fixedAny = true;
-        }
+      } finally {
+        try {
+          secDb.close();
+        } catch (_) {}
       }
-      if (!fixedAny) break;
     }
-  }
 
-  // ── 9. Finalize Database & Create .jwlibrary Bundle ──────────────────────
-  onProgress?.({
-    current: 76,
-    total: 100,
-    stage: 'Exporting SQLite database...',
-  });
-
-  const mergedDbBytes = exportDatabase(mainDb);
-  mainDb.close();
-
-  onProgress?.({
-    current: 80,
-    total: 100,
-    stage: 'Verifying integrity hash and manifest...',
-  });
-
-  const finalName = options.primaryName || `${primaryManifest.name || 'Library'} (Merged)`;
-  const finalDevice = options.deviceName || 'Panda JL Studio (Web)';
-
-  const updatedManifest = await createOrUpdateManifest(
-    mergedDbBytes,
-    primaryManifest,
-    { name: finalName, deviceName: finalDevice }
-  );
-
-  onProgress?.({
-    current: 82,
-    total: 100,
-    stage: 'Compressing .jwlibrary archive (0%)...',
-  });
-
-  const mergedExtraFiles = new Map<string, Uint8Array>();
-  if (primaryExtraFiles) {
-    for (const [k, v] of primaryExtraFiles.entries()) mergedExtraFiles.set(k, v);
-  }
-  for (const sec of secondaryFiles) {
-    if (sec.extraFiles) {
-      for (const [k, v] of sec.extraFiles.entries()) mergedExtraFiles.set(k, v);
-    }
-  }
-
-  const mergedBlob = await packageJwLibrary(
-    mergedDbBytes,
-    updatedManifest,
-    mergedExtraFiles,
-    (zipPercent) => {
-      const roundedZip = Math.round(zipPercent);
-      const overall = Math.min(99, Math.round(82 + (zipPercent * 0.17)));
+    // ── 8. Optional Doctor Health Checks & Clean ─────────────────────────────
+    if (options.doctorCheck) {
       onProgress?.({
-        current: overall,
+        current: 72,
         total: 100,
-        stage: `Compressing .jwlibrary archive (${roundedZip}%)...`,
+        stage: 'Running Library Doctor diagnostics...',
       });
+      for (let pass = 0; pass < 3; pass++) {
+        const healthIssues = runHealthChecks(mainDb);
+        let fixedAny = false;
+        for (const issue of healthIssues) {
+          if (issue.count > 0 && issue.canFix) {
+            applyHealthFix(mainDb, issue.key, issue.affectedIds);
+            fixedAny = true;
+          }
+        }
+        if (!fixedAny) break;
+      }
     }
-  );
 
-  onProgress?.({
-    current: 100,
-    total: 100,
-    stage: 'Merge completed successfully!',
-  });
+    // ── 9. Finalize Database & Create .jwlibrary Bundle ──────────────────────
+    onProgress?.({
+      current: 76,
+      total: 100,
+      stage: 'Exporting SQLite database...',
+    });
 
-  return {
-    mergedBlob,
-    mergedDbBytes,
-    manifest: updatedManifest,
-    extraFiles: mergedExtraFiles,
-    stats,
-    details,
-    previewNotes,
-  };
+    const mergedDbBytes = exportDatabase(mainDb);
+    mainDb.close();
+    mainDbClosed = true;
+
+    onProgress?.({
+      current: 80,
+      total: 100,
+      stage: 'Verifying integrity hash and manifest...',
+    });
+
+    const finalName = options.primaryName || `${primaryManifest.name || 'Library'} (Merged)`;
+    const finalDevice = options.deviceName || 'Panda JL Studio (Web)';
+
+    const updatedManifest = await createOrUpdateManifest(
+      mergedDbBytes,
+      primaryManifest,
+      { name: finalName, deviceName: finalDevice }
+    );
+
+    onProgress?.({
+      current: 82,
+      total: 100,
+      stage: 'Compressing .jwlibrary archive (0%)...',
+    });
+
+    const mergedBlob = await packageJwLibrary(
+      mergedDbBytes,
+      updatedManifest,
+      mergedExtraFiles,
+      (zipPercent) => {
+        const roundedZip = Math.round(zipPercent);
+        const overall = Math.min(99, Math.round(82 + (zipPercent * 0.17)));
+        onProgress?.({
+          current: overall,
+          total: 100,
+          stage: `Compressing .jwlibrary archive (${roundedZip}%)...`,
+        });
+      }
+    );
+
+    onProgress?.({
+      current: 100,
+      total: 100,
+      stage: 'Merge completed successfully!',
+    });
+
+    return {
+      mergedBlob,
+      mergedDbBytes,
+      manifest: updatedManifest,
+      extraFiles: mergedExtraFiles,
+      stats,
+      details,
+      previewNotes,
+    };
+  } finally {
+    if (!mainDbClosed) {
+      try {
+        mainDb.close();
+      } catch (_) {}
+    }
+  }
 }
 
 /**

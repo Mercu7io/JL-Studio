@@ -1029,3 +1029,42 @@ test('Branding & Decoupling: language restriction, cloud folder, and manifest de
   assert.equal(manifest.deviceName, 'Panda JL Studio (Web)');
   assert.equal(manifest.userDataBackup.deviceName, 'Panda JL Studio');
 });
+
+test('useCloudStore: session-only encryption password is never persisted to localStorage', async () => {
+  if (typeof (globalThis as any).localStorage === 'undefined') {
+    const store = new Map<string, string>();
+    (globalThis as any).localStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => store.set(k, String(v)),
+      removeItem: (k: string) => store.delete(k),
+      clear: () => store.clear(),
+    };
+  }
+  localStorage.clear();
+  const { useCloudStore } = await import('../src/store/useCloudStore.ts');
+
+  // Session-only (expiresInMs = 0)
+  useCloudStore.getState().setEncryptionConfig(true, 'SessionSecret123', 0);
+  assert.equal(useCloudStore.getState().encryptionPassword, 'SessionSecret123');
+  const rawSession = JSON.parse(localStorage.getItem('jlib_cloud_enc') || '{}');
+  assert.equal(rawSession.encryptionEnabled, true);
+  assert.equal(rawSession.encryptionPassword, null, 'Session-only password must NOT be saved in localStorage');
+
+  // Timed persistence (expiresInMs > 0)
+  useCloudStore.getState().setEncryptionConfig(true, 'TimedSecret123', 86400000);
+  const rawTimed = JSON.parse(localStorage.getItem('jlib_cloud_enc') || '{}');
+  assert.equal(rawTimed.encryptionPassword, 'TimedSecret123');
+  assert.ok(typeof rawTimed.passwordExpiresAt === 'number' && rawTimed.passwordExpiresAt > Date.now());
+});
+
+test('i18n: all 10 locales contain new merge breakdown and share export keys', async () => {
+  const { resources } = await import('../src/locales/index.ts');
+  for (const [lang, entry] of Object.entries(resources)) {
+    const t = entry.translation as any;
+    assert.ok(t.merge?.excludedBadge, `${lang}: missing merge.excludedBadge`);
+    assert.ok(t.merge?.includedBadge, `${lang}: missing merge.includedBadge`);
+    assert.ok(t.merge?.unifiedBadge, `${lang}: missing merge.unifiedBadge`);
+    assert.ok(t.merge?.notesExcludedCount, `${lang}: missing merge.notesExcludedCount`);
+    assert.ok(t.share?.exportSuccess, `${lang}: missing share.exportSuccess`);
+  }
+});

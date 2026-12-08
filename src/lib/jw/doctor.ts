@@ -90,19 +90,26 @@ export function runHealthChecks(db: Database): IHealthCheckResult[] {
 
   // 4. Orphaned TagMap Entries
   if (tableExists(db, 'TagMap') && tableExists(db, 'Note') && tableExists(db, 'Tag')) {
+    const hasPl = tableExists(db, 'PlaylistItem');
+    const hasLoc = tableExists(db, 'Location');
     const sql = `
       SELECT tm.TagMapId 
       FROM TagMap tm 
       LEFT JOIN Note n ON tm.NoteId = n.NoteId 
       LEFT JOIN Tag t ON tm.TagId = t.TagId 
-      WHERE (tm.NoteId IS NOT NULL AND n.NoteId IS NULL) OR t.TagId IS NULL
+      ${hasPl ? 'LEFT JOIN PlaylistItem pl ON tm.PlaylistItemId = pl.PlaylistItemId' : ''}
+      ${hasLoc ? 'LEFT JOIN Location l ON tm.LocationId = l.LocationId' : ''}
+      WHERE (tm.NoteId IS NOT NULL AND n.NoteId IS NULL)
+         OR t.TagId IS NULL
+         ${hasPl ? 'OR (tm.PlaylistItemId IS NOT NULL AND pl.PlaylistItemId IS NULL)' : ''}
+         ${hasLoc ? 'OR (tm.LocationId IS NOT NULL AND l.LocationId IS NULL)' : ''}
     `;
     const orphanTags = queryAll<{ TagMapId: number }>(db, sql);
     results.push({
       key: 'orph_tm',
       label: 'Broken Tag Associations',
       count: orphanTags.length,
-      description: 'Tags pointing to deleted notes or missing tag definitions.',
+      description: 'Tags pointing to deleted notes, playlists, locations, or missing tag definitions.',
       canFix: true,
       affectedIds: orphanTags.map((r) => r.TagMapId),
     });
@@ -222,7 +229,7 @@ export function runHealthChecks(db: Database): IHealthCheckResult[] {
       WHERE b.BookmarkId <> g.keepId
     `;
     const dupBookmarks = queryAll<{ BookmarkId: number }>(db, dupBookmarksSql);
-    const outOfBounds = queryAll<{ BookmarkId: number }>(db, 'SELECT BookmarkId FROM Bookmark WHERE Slot >= 10');
+    const outOfBounds = queryAll<{ BookmarkId: number }>(db, 'SELECT BookmarkId FROM Bookmark WHERE Slot >= 10 OR Slot < 0 OR Slot IS NULL');
     const allAffected = Array.from(new Set([...dupBookmarks.map((b) => b.BookmarkId), ...outOfBounds.map((b) => b.BookmarkId)]));
 
     if (allAffected.length > 0) {
@@ -365,7 +372,7 @@ export function applyHealthFix(
 
         const overSlots = queryAll<{ BookmarkId: number; pubId: number }>(
           db,
-          `SELECT BookmarkId, ${pubCol} as pubId FROM Bookmark WHERE Slot >= 10`
+          `SELECT BookmarkId, ${pubCol} as pubId FROM Bookmark WHERE Slot >= 10 OR Slot < 0 OR Slot IS NULL`
         );
         for (const os of overSlots) {
           const occupied = new Set(

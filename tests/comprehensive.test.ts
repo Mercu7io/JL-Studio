@@ -683,4 +683,230 @@ test('packageJwLibrary MIME type: emits application/octet-stream to prevent mobi
   assert.equal(blob.type, 'application/octet-stream', 'Blob MIME type must be application/octet-stream');
 });
 
+test('Playlist MERGE regression: prevents cross-playlist item/file mixing when both playlists exist in both backups', async () => {
+  function setupFullPlaylistSchema(db: any) {
+    createBaseSchema(db);
+    execute(db, `
+      CREATE TABLE IF NOT EXISTS PlaylistItem (
+        PlaylistItemId INTEGER PRIMARY KEY AUTOINCREMENT,
+        Label TEXT NOT NULL CHECK(length(Label) > 0),
+        StartTrimOffsetTicks INTEGER,
+        EndTrimOffsetTicks INTEGER,
+        Accuracy INTEGER NOT NULL,
+        EndAction INTEGER NOT NULL CHECK(EndAction IN (0, 1, 2, 3)),
+        ThumbnailFilePath TEXT
+      );
+      CREATE TABLE IF NOT EXISTS PlaylistItemAccuracy (
+        PlaylistItemAccuracyId INTEGER PRIMARY KEY,
+        Description TEXT NOT NULL UNIQUE
+      );
+      CREATE TABLE IF NOT EXISTS IndependentMedia (
+        IndependentMediaId INTEGER PRIMARY KEY AUTOINCREMENT,
+        OriginalFilename TEXT NOT NULL,
+        FilePath TEXT NOT NULL UNIQUE,
+        MimeType TEXT NOT NULL,
+        Hash TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS PlaylistItemIndependentMediaMap (
+        PlaylistItemId INTEGER NOT NULL,
+        IndependentMediaId INTEGER NOT NULL,
+        DurationTicks INTEGER NOT NULL,
+        PRIMARY KEY(PlaylistItemId, IndependentMediaId)
+      );
+      CREATE TABLE IF NOT EXISTS PlaylistItemLocationMap (
+        PlaylistItemId INTEGER NOT NULL,
+        LocationId INTEGER NOT NULL,
+        MajorMultimediaType INTEGER NOT NULL,
+        BaseDurationTicks INTEGER,
+        PRIMARY KEY(PlaylistItemId, LocationId)
+      );
+    `);
+  }
+
+  // Backup 1 has BOTH playlists "Sunday" and "Midweek":
+  // - "Sunday" has "Slide 1" -> Media A (Hash_A) with Thumbnail T_A (Hash_TA)
+  // - "Midweek" has "Opening Song" -> Location 1 (Song 1)
+  const dbA = await openDatabase();
+  setupFullPlaylistSchema(dbA);
+  execute(dbA, `INSERT INTO Location (LocationId, BookNumber, ChapterNumber, KeySymbol, MepsLanguage, Type, Title) VALUES (1, 1, 1, 'sjj', 0, 0, 'Song 1')`);
+  execute(dbA, `INSERT INTO Tag (TagId, Type, Name) VALUES (1, 2, 'Sunday')`);
+  execute(dbA, `INSERT INTO Tag (TagId, Type, Name) VALUES (2, 2, 'Midweek')`);
+  execute(dbA, `INSERT INTO IndependentMedia (IndependentMediaId, OriginalFilename, FilePath, MimeType, Hash) VALUES (1, 'thumb_a.jpg', 'uuid-thumb-a', 'image/jpeg', 'HASH_TA')`);
+  execute(dbA, `INSERT INTO IndependentMedia (IndependentMediaId, OriginalFilename, FilePath, MimeType, Hash) VALUES (2, 'slide_a.jpg', 'uuid-slide-a.jpg', 'image/jpeg', 'HASH_A')`);
+  execute(dbA, `INSERT INTO PlaylistItem (PlaylistItemId, Label, Accuracy, EndAction, ThumbnailFilePath) VALUES (1, 'Slide 1', 1, 0, 'uuid-thumb-a')`);
+  execute(dbA, `INSERT INTO PlaylistItem (PlaylistItemId, Label, Accuracy, EndAction, ThumbnailFilePath) VALUES (2, 'Opening Song', 1, 0, NULL)`);
+  execute(dbA, `INSERT INTO PlaylistItemIndependentMediaMap (PlaylistItemId, IndependentMediaId, DurationTicks) VALUES (1, 2, 40000000)`);
+  execute(dbA, `INSERT INTO PlaylistItemLocationMap (PlaylistItemId, LocationId, MajorMultimediaType) VALUES (2, 1, 2)`);
+  execute(dbA, `INSERT INTO TagMap (TagMapId, PlaylistItemId, TagId, Position) VALUES (1, 1, 1, 0)`);
+  execute(dbA, `INSERT INTO TagMap (TagMapId, PlaylistItemId, TagId, Position) VALUES (2, 2, 2, 0)`);
+  const primaryBytes = exportDatabase(dbA);
+  dbA.close();
+
+  const primaryExtra = new Map<string, Uint8Array>([
+    ['uuid-thumb-a', new Uint8Array([1, 2, 3])],
+    ['uuid-slide-a.jpg', new Uint8Array([4, 5, 6])],
+  ]);
+
+  // Backup 2 ALSO has BOTH playlists "Sunday" and "Midweek":
+  // - "Sunday" has same "Slide 1" -> Media A (Hash_A) with same thumbnail Hash_TA under a different UUID!
+  // - "Midweek" has a DIFFERENT file ALSO labeled "Slide 1" -> Media B (Hash_B) with thumbnail Hash_TB!
+  const dbB = await openDatabase();
+  setupFullPlaylistSchema(dbB);
+  execute(dbB, `INSERT INTO Location (LocationId, BookNumber, ChapterNumber, KeySymbol, MepsLanguage, Type, Title) VALUES (1, 1, 1, 'sjj', 0, 0, 'Song 1')`);
+  execute(dbB, `INSERT INTO Tag (TagId, Type, Name) VALUES (10, 2, 'Sunday')`);
+  execute(dbB, `INSERT INTO Tag (TagId, Type, Name) VALUES (20, 2, 'Midweek')`);
+  execute(dbB, `INSERT INTO IndependentMedia (IndependentMediaId, OriginalFilename, FilePath, MimeType, Hash) VALUES (10, 'thumb_a.jpg', 'uuid-thumb-a-sec', 'image/jpeg', 'HASH_TA')`);
+  execute(dbB, `INSERT INTO IndependentMedia (IndependentMediaId, OriginalFilename, FilePath, MimeType, Hash) VALUES (11, 'slide_a.jpg', 'uuid-slide-a-sec.jpg', 'image/jpeg', 'HASH_A')`);
+  execute(dbB, `INSERT INTO IndependentMedia (IndependentMediaId, OriginalFilename, FilePath, MimeType, Hash) VALUES (12, 'thumb_b.jpg', 'uuid-thumb-b', 'image/jpeg', 'HASH_TB')`);
+  execute(dbB, `INSERT INTO IndependentMedia (IndependentMediaId, OriginalFilename, FilePath, MimeType, Hash) VALUES (13, 'slide_b.jpg', 'uuid-slide-b.jpg', 'image/jpeg', 'HASH_B')`);
+  execute(dbB, `INSERT INTO PlaylistItem (PlaylistItemId, Label, Accuracy, EndAction, ThumbnailFilePath) VALUES (100, 'Slide 1', 1, 0, 'uuid-thumb-a-sec')`);
+  execute(dbB, `INSERT INTO PlaylistItem (PlaylistItemId, Label, Accuracy, EndAction, ThumbnailFilePath) VALUES (101, 'Opening Song', 1, 0, NULL)`);
+  execute(dbB, `INSERT INTO PlaylistItem (PlaylistItemId, Label, Accuracy, EndAction, ThumbnailFilePath) VALUES (102, 'Slide 1', 1, 0, 'uuid-thumb-b')`);
+  execute(dbB, `INSERT INTO PlaylistItemIndependentMediaMap (PlaylistItemId, IndependentMediaId, DurationTicks) VALUES (100, 11, 40000000)`);
+  execute(dbB, `INSERT INTO PlaylistItemLocationMap (PlaylistItemId, LocationId, MajorMultimediaType) VALUES (101, 1, 2)`);
+  execute(dbB, `INSERT INTO PlaylistItemIndependentMediaMap (PlaylistItemId, IndependentMediaId, DurationTicks) VALUES (102, 13, 40000000)`);
+  execute(dbB, `INSERT INTO TagMap (TagMapId, PlaylistItemId, TagId, Position) VALUES (1, 100, 10, 0)`);
+  execute(dbB, `INSERT INTO TagMap (TagMapId, PlaylistItemId, TagId, Position) VALUES (2, 101, 20, 0)`);
+  execute(dbB, `INSERT INTO TagMap (TagMapId, PlaylistItemId, TagId, Position) VALUES (3, 102, 20, 1)`);
+  const secondaryBytes = exportDatabase(dbB);
+  dbB.close();
+
+  const secExtra = new Map<string, Uint8Array>([
+    ['uuid-thumb-a-sec', new Uint8Array([1, 2, 3])],
+    ['uuid-slide-a-sec.jpg', new Uint8Array([4, 5, 6])],
+    ['uuid-thumb-b', new Uint8Array([7, 8, 9])],
+    ['uuid-slide-b.jpg', new Uint8Array([10, 11, 12])],
+  ]);
+
+  const manifest: IManifest = {
+    name: 'Playlist Isolation Test',
+    creationDate: '2026-09-01',
+    version: 1,
+    type: 0,
+    userDataBackup: {
+      lastModifiedDate: '2026-09-01T10:00:00Z',
+      deviceName: 'Device',
+      databaseName: 'userData.db',
+      schemaVersion: 16,
+    },
+  };
+
+  const result = await mergeJwLibraries(
+    primaryBytes,
+    manifest,
+    [{ name: 'Sec.jwlibrary', dbBytes: secondaryBytes, manifest, extraFiles: secExtra }],
+    { doctorCheck: false },
+    {},
+    undefined,
+    primaryExtra
+  );
+
+  const mergedDb = await openDatabase(result.mergedDbBytes);
+
+  // Verify Sunday has 1 item pointing to HASH_A
+  const sundayItems = queryAll<any>(
+    mergedDb,
+    `SELECT pl.PlaylistItemId, pl.Label, pl.ThumbnailFilePath, im.Hash
+     FROM Tag t
+     JOIN TagMap tm ON tm.TagId = t.TagId
+     JOIN PlaylistItem pl ON pl.PlaylistItemId = tm.PlaylistItemId
+     LEFT JOIN PlaylistItemIndependentMediaMap mm ON mm.PlaylistItemId = pl.PlaylistItemId
+     LEFT JOIN IndependentMedia im ON im.IndependentMediaId = mm.IndependentMediaId
+     WHERE t.Type = 2 AND t.Name = 'Sunday'
+     ORDER BY tm.Position ASC`
+  );
+  assert.equal(sundayItems.length, 1, 'Sunday should have exactly 1 deduplicated item');
+  assert.equal(sundayItems[0].Hash, 'HASH_A', 'Sunday item must reference HASH_A');
+  assert.equal(sundayItems[0].ThumbnailFilePath, 'uuid-thumb-a', 'Sunday thumbnail must remain intact');
+
+  // Verify Midweek has 2 items: Opening Song + Slide 1 pointing ONLY to HASH_B (never HASH_A!)
+  const midweekItems = queryAll<any>(
+    mergedDb,
+    `SELECT pl.PlaylistItemId, pl.Label, pl.ThumbnailFilePath, im.Hash
+     FROM Tag t
+     JOIN TagMap tm ON tm.TagId = t.TagId
+     JOIN PlaylistItem pl ON pl.PlaylistItemId = tm.PlaylistItemId
+     LEFT JOIN PlaylistItemIndependentMediaMap mm ON mm.PlaylistItemId = pl.PlaylistItemId
+     LEFT JOIN IndependentMedia im ON im.IndependentMediaId = mm.IndependentMediaId
+     WHERE t.Type = 2 AND t.Name = 'Midweek'
+     ORDER BY tm.Position ASC`
+  );
+  assert.equal(midweekItems.length, 2, 'Midweek should have 2 items');
+  assert.equal(midweekItems[0].Label, 'Opening Song');
+  assert.equal(midweekItems[1].Label, 'Slide 1');
+  assert.equal(midweekItems[1].Hash, 'HASH_B', 'Midweek Slide 1 must point to HASH_B, NOT HASH_A');
+  assert.equal(midweekItems[1].ThumbnailFilePath, 'uuid-thumb-b');
+
+  // Verify orphaned deduplicated secondary UUIDs were NOT copied into merged extraFiles
+  assert.ok(result.extraFiles?.has('uuid-slide-a.jpg'));
+  assert.ok(result.extraFiles?.has('uuid-slide-b.jpg'));
+  assert.equal(result.extraFiles?.has('uuid-slide-a-sec.jpg'), false, 'Orphaned duplicate media file should not bloat ZIP');
+  assert.equal(result.extraFiles?.has('uuid-thumb-a-sec'), false, 'Orphaned duplicate thumbnail file should not bloat ZIP');
+
+  mergedDb.close();
+});
+
+test('Conflict resolution & Location UNIQUE guard: overwrites across differing GUIDs and prevents UNIQUE crash', async () => {
+  const { detectRealConflicts } = await import('../src/lib/jw/conflicts.ts');
+
+  const dbA = await openDatabase();
+  createBaseSchema(dbA);
+  execute(dbA, `CREATE UNIQUE INDEX idx_loc_unique ON Location(BookNumber, ChapterNumber, KeySymbol, MepsLanguage, Type)`);
+  execute(dbA, `INSERT INTO Location (LocationId, BookNumber, ChapterNumber, DocumentId, KeySymbol, MepsLanguage, Type, Title) VALUES (1, 1, 1, NULL, 'nwtsty', 0, 0, 'Genesis 1')`);
+  execute(dbA, `INSERT INTO Note (NoteId, Guid, LocationId, Title, Content, LastModified, Created, BlockType, BlockIdentifier)
+                VALUES (1, 'guid-a-1', 1, 'Study Note', 'Version A', '2026-09-01T10:00:00Z', '2026-09-01T10:00:00Z', 1, 1)`);
+  const bytesA = exportDatabase(dbA);
+  dbA.close();
+
+  const dbB = await openDatabase();
+  createBaseSchema(dbB);
+  // Same (1, 1, 'nwtsty', 0, 0) but different DocumentId = 99999!
+  execute(dbB, `INSERT INTO Location (LocationId, BookNumber, ChapterNumber, DocumentId, KeySymbol, MepsLanguage, Type, Title) VALUES (5, 1, 1, 99999, 'nwtsty', 0, 0, 'Genesis 1')`);
+  execute(dbB, `INSERT INTO Note (NoteId, Guid, LocationId, Title, Content, LastModified, Created, BlockType, BlockIdentifier)
+                VALUES (2, 'guid-b-different', 5, 'Study Note', 'Version B Updated', '2026-09-02T10:00:00Z', '2026-09-02T10:00:00Z', 1, 1)`);
+  const bytesB = exportDatabase(dbB);
+  dbB.close();
+
+  const checkDbA = await openDatabase(bytesA);
+  const checkDbB = await openDatabase(bytesB);
+  const conflicts = detectRealConflicts(checkDbA, checkDbB);
+  checkDbA.close();
+  checkDbB.close();
+
+  assert.equal(conflicts.length, 1);
+  assert.equal(conflicts[0].primaryGuid, 'guid-a-1');
+  assert.equal(conflicts[0].secondaryGuid, 'guid-b-different');
+
+  const manifest: IManifest = {
+    name: 'Conflict Test',
+    creationDate: '2026-09-01',
+    version: 1,
+    type: 0,
+    userDataBackup: {
+      lastModifiedDate: '2026-09-01T10:00:00Z',
+      deviceName: 'Device',
+      databaseName: 'userData.db',
+      schemaVersion: 16,
+    },
+  };
+
+  // Resolve conflict with 'b' (overwrite A with B)
+  const result = await mergeJwLibraries(
+    bytesA,
+    manifest,
+    [{ name: 'B.jwlibrary', dbBytes: bytesB, manifest }],
+    {
+      conflictResolutions: { [conflicts[0].secondaryGuid!]: 'b' },
+      conflictTargetGuids: { [conflicts[0].secondaryGuid!]: conflicts[0].primaryGuid! },
+    }
+  );
+
+  const mergedDb = await openDatabase(result.mergedDbBytes);
+  const notes = queryAll<any>(mergedDb, 'SELECT * FROM Note');
+  assert.equal(notes.length, 1, 'Should overwrite Primary note rather than duplicating');
+  assert.equal(notes[0].Content, 'Version B Updated');
+  mergedDb.close();
+});
+
+
 

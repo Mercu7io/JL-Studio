@@ -74,6 +74,8 @@ export const LandingPage: React.FC = () => {
     encryptionPassword,
     setEncryptionConfig,
     cachedEncryptedDownload,
+    pendingCloudMergeFiles,
+    setPendingCloudMergeFiles,
   } = useCloudStore();
 
   const [primaryFile, setPrimaryFile] = useState<ILoadedFileState | null>(null);
@@ -124,6 +126,8 @@ export const LandingPage: React.FC = () => {
 
   const handleUseInMemory = (target: 'primary' | 'secondary') => {
     if (!activeLibraryBytes || !activeManifest || !activeSummary) return;
+    resetMergeDetailsState();
+    setErrorMessage(null);
     const fileObj =
       (activeLibraryFile as File) ||
       new File([activeLibraryBytes as unknown as BlobPart], activeSummary.name || 'in_memory_backup.jwlibrary', {
@@ -214,21 +218,21 @@ export const LandingPage: React.FC = () => {
     setLastMergedNoteOverrides({});
   };
 
-  // Check if preloaded from CloudSyncModal
+  // Check if preloaded from CloudSyncModal (works even when already on '/')
   useEffect(() => {
-    const preloaded = (window as any).__PANDA_PRELOAD_MERGE__;
-    if (preloaded?.primary && preloaded?.secondary) {
+    if (pendingCloudMergeFiles?.primary && pendingCloudMergeFiles?.secondary) {
+      const { primary, secondary } = pendingCloudMergeFiles;
+      setPendingCloudMergeFiles(null);
       (async () => {
         try {
-          await loadPrimary(preloaded.primary);
-          await loadSecondary(preloaded.secondary);
-          delete (window as any).__PANDA_PRELOAD_MERGE__;
+          await loadPrimary(primary);
+          await loadSecondary(secondary);
         } catch (err) {
           setErrorMessage('Failed to load pre-selected cloud files: ' + (err as Error).message);
         }
       })();
     }
-  }, []);
+  }, [pendingCloudMergeFiles, setPendingCloudMergeFiles]);
 
   const loadPrimary = async (file: File) => {
     try {
@@ -238,11 +242,6 @@ export const LandingPage: React.FC = () => {
       setAppIsLoading(true, t('merge.loadingSourceA', 'Loading Source A into app...'));
       setErrorMessage(null);
       resetMergeDetailsState();
-
-      const arrayBuffer = await file.arrayBuffer();
-      const fileBytes = new Uint8Array(arrayBuffer);
-      setPrimaryProgress({ stage: t('merge.progressChecksum', 'Verifying integrity...'), percent: 30 });
-      const sha256 = await computeSha256(fileBytes);
 
       const { manifest, dbBytes, fileSizeBytes, extraFiles } = await extractJwLibrary(
         file,
@@ -255,8 +254,17 @@ export const LandingPage: React.FC = () => {
 
       setPrimaryProgress({ stage: t('merge.progressSqlite', 'Analyzing SQLite database...'), percent: 90 });
       const db = await openDatabase(dbBytes);
-      const summary = getLibrarySummary(db, manifest, fileSizeBytes);
-      db.close();
+      let summary: ILibrarySummary;
+      try {
+        summary = getLibrarySummary(db, manifest, fileSizeBytes);
+      } finally {
+        try {
+          db.close();
+        } catch (_) {}
+      }
+
+      setPrimaryProgress({ stage: t('merge.progressChecksum', 'Verifying integrity...'), percent: 96 });
+      const sha256 = await computeSha256(dbBytes);
 
       setPrimaryFile({ file, dbBytes, manifest, summary, extraFiles, sha256 });
       setPrimaryProgress({ stage: t('merge.progressReady', 'Ready!'), percent: 100 });
@@ -278,11 +286,6 @@ export const LandingPage: React.FC = () => {
       setErrorMessage(null);
       resetMergeDetailsState();
 
-      const arrayBuffer = await file.arrayBuffer();
-      const fileBytes = new Uint8Array(arrayBuffer);
-      setSecondaryProgress({ stage: t('merge.progressChecksum', 'Verifying integrity...'), percent: 30 });
-      const sha256 = await computeSha256(fileBytes);
-
       const { manifest, dbBytes, fileSizeBytes, extraFiles } = await extractJwLibrary(
         file,
         file.name,
@@ -294,8 +297,17 @@ export const LandingPage: React.FC = () => {
 
       setSecondaryProgress({ stage: t('merge.progressSqlite', 'Analyzing SQLite database...'), percent: 90 });
       const db = await openDatabase(dbBytes);
-      const summary = getLibrarySummary(db, manifest, fileSizeBytes);
-      db.close();
+      let summary: ILibrarySummary;
+      try {
+        summary = getLibrarySummary(db, manifest, fileSizeBytes);
+      } finally {
+        try {
+          db.close();
+        } catch (_) {}
+      }
+
+      setSecondaryProgress({ stage: t('merge.progressChecksum', 'Verifying integrity...'), percent: 96 });
+      const sha256 = await computeSha256(dbBytes);
 
       setSecondaryFile({ file, dbBytes, manifest, summary, extraFiles, sha256 });
       setSecondaryProgress({ stage: t('merge.progressReady', 'Ready!'), percent: 100 });
@@ -316,24 +328,26 @@ export const LandingPage: React.FC = () => {
     }
 
     (async () => {
+      let dbA: Awaited<ReturnType<typeof openDatabase>> | null = null;
+      let dbB: Awaited<ReturnType<typeof openDatabase>> | null = null;
       try {
-        const dbA = await openDatabase(primaryFile.dbBytes);
-        const dbB = await openDatabase(secondaryFile.dbBytes);
+        dbA = await openDatabase(primaryFile.dbBytes);
+        dbB = await openDatabase(secondaryFile.dbBytes);
 
         const detected = detectRealConflicts(dbA, dbB);
-
-        dbA.close();
-        dbB.close();
-
         setConflicts(detected);
       } catch (e) {
         console.warn('Conflict detection non-critical error:', e);
+      } finally {
+        try { dbA?.close(); } catch (_) {}
+        try { dbB?.close(); } catch (_) {}
       }
     })();
   }, [primaryFile, secondaryFile]);
 
   const handlePrimaryUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    if (e.target) e.target.value = '';
     if (!file) return;
     try {
       await loadPrimary(file);
@@ -344,6 +358,7 @@ export const LandingPage: React.FC = () => {
 
   const handleSecondaryUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    if (e.target) e.target.value = '';
     if (!file) return;
     try {
       await loadSecondary(file);
@@ -355,14 +370,15 @@ export const LandingPage: React.FC = () => {
   const handleLoadDemoFiles = async () => {
     try {
       setErrorMessage(null);
-      const res1 = await fetch('/example.jwlibrary');
-      const blob1 = await res1.blob();
+      const [res1, res2] = await Promise.all([
+        fetch('/example.jwlibrary'),
+        fetch('/example2.jwlibrary'),
+      ]);
+      if (!res1.ok || !res2.ok) throw new Error('Could not fetch demo files');
+      const [blob1, blob2] = await Promise.all([res1.blob(), res2.blob()]);
       const f1 = new File([blob1], 'Phone_Study.jwlibrary', { type: 'application/zip' });
-      await loadPrimary(f1);
-
-      const res2 = await fetch('/example2.jwlibrary');
-      const blob2 = await res2.blob();
       const f2 = new File([blob2], 'Tablet_Study.jwlibrary', { type: 'application/zip' });
+      await loadPrimary(f1);
       await loadSecondary(f2);
     } catch (err) {
       setErrorMessage('Could not load demo pair: ' + (err as Error).message);
@@ -572,8 +588,15 @@ export const LandingPage: React.FC = () => {
       const tagRules: TagManagerMap = {};
 
       const conflictResolutions: Record<string, 'both' | 'a' | 'b'> = {};
+      const conflictTargetGuids: Record<string, string> = {};
       conflicts.forEach((c) => {
         conflictResolutions[c.id] = c.choice;
+        if (c.secondaryGuid) {
+          conflictResolutions[c.secondaryGuid] = c.choice;
+          if (c.primaryGuid && c.choice === 'b') {
+            conflictTargetGuids[c.secondaryGuid] = c.primaryGuid;
+          }
+        }
       });
 
       const result = await mergeJwLibraries(
@@ -591,6 +614,7 @@ export const LandingPage: React.FC = () => {
           primaryName: outputName.replace(/\.jwlibrary$/i, ''),
           doctorCheck: true,
           conflictResolutions,
+          conflictTargetGuids,
           secondaryNoteTag: tagImportedNotes ? (customImportTagName.trim() || 'From Merge') : undefined,
           excludedNoteGuids: Array.from(effectiveExclusions),
           noteOverrides: effectiveOverrides,
@@ -630,8 +654,10 @@ export const LandingPage: React.FC = () => {
     a.download = outputName.endsWith('.jwlibrary') ? outputName : `${outputName}.jwlibrary`;
     document.body.appendChild(a);
     a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    setTimeout(() => {
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }, 150);
   };
 
   const handleOpenInExplorer = async () => {

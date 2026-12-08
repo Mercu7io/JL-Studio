@@ -322,7 +322,8 @@ export const uk: TranslationSchema = {
     "exportNotesBtn": "Експортувати {{count}} нотаток (.jwlibrary)",
     "packaging": "Пакування...",
     "previewBundle": "Попередній перегляд ({{count}} нотаток)",
-    "untitledNote": "(Без назви)"
+    "untitledNote": "(Без назви)",
+    "exportSuccess": "Вибірковий архів успішно експортовано!"
   },
   "cloud": {
     "title": "Хмарна синхронізація Google Диск",

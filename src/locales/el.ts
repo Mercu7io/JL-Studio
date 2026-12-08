@@ -322,7 +322,8 @@ export const el: TranslationSchema = {
     "exportNotesBtn": "Εξαγωγή {{count}} σημειώσεων (.jwlibrary)",
     "packaging": "Συσκευασία...",
     "previewBundle": "Προεπισκόπηση εξαγωγής ({{count}} σημειώσεις)",
-    "untitledNote": "(Σημείωση χωρίς τίτλο)"
+    "untitledNote": "(Σημείωση χωρίς τίτλο)",
+    "exportSuccess": "Το επιλεκτικό αρχείο εξήχθη με επιτυχία!"
   },
   "cloud": {
     "title": "Συγχρονισμός Cloud Google Drive",

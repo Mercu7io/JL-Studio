@@ -322,7 +322,8 @@ export const sw: TranslationSchema = {
     "exportNotesBtn": "Hamisha maandishi {{count}} (.jwlibrary)",
     "packaging": "Inafungasha...",
     "previewBundle": "Hakikisho la kusafirisha (maandishi {{count}})",
-    "untitledNote": "(Andiko lisilo na kichwa)"
+    "untitledNote": "(Andiko lisilo na kichwa)",
+    "exportSuccess": "Kumbukumbu teule imesafirishwa kwa mafanikio!"
   },
   "cloud": {
     "title": "Ulandanishaji wa Wingu wa Google Drive",

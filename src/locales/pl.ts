@@ -322,7 +322,8 @@ export const pl: TranslationSchema = {
     "exportNotesBtn": "Eksportuj {{count}} notatek (.jwlibrary)",
     "packaging": "Pakowanie...",
     "previewBundle": "Podgląd eksportu ({{count}} notatek)",
-    "untitledNote": "(Notatka bez tytułu)"
+    "untitledNote": "(Notatka bez tytułu)",
+    "exportSuccess": "Wybrane archiwum zostało pomyślnie wyeksportowane!"
   },
   "cloud": {
     "title": "Synchronizacja w chmurze Google Drive",

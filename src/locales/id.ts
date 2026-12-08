@@ -322,7 +322,8 @@ export const id: TranslationSchema = {
     "exportNotesBtn": "Ekspor {{count}} catatan (.jwlibrary)",
     "packaging": "Mengemas...",
     "previewBundle": "Pratinjau ekspor ({{count}} catatan)",
-    "untitledNote": "(Catatan tanpa judul)"
+    "untitledNote": "(Catatan tanpa judul)",
+    "exportSuccess": "Arsip selektif berhasil diekspor!"
   },
   "cloud": {
     "title": "Sinkronisasi Cloud Google Drive",

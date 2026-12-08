@@ -4,6 +4,8 @@ import { BIBLE_BOOKS } from './locales.ts';
 
 export interface IConflictItem {
   id: string;
+  primaryGuid?: string;
+  secondaryGuid?: string;
   verseAnchor: string;
   sourceAText: string;
   sourceBText: string;
@@ -160,6 +162,8 @@ export function detectRealConflicts(dbA: Database, dbB: Database): IConflictItem
 
         detected.push({
           id: nA.Guid,
+          primaryGuid: nA.Guid,
+          secondaryGuid: matchB.Guid,
           verseAnchor: anchorLabel,
           sourceAText: textA || nA.Content || '',
           sourceBText: textB || matchB.Content || '',
@@ -204,7 +208,9 @@ export function detectRealConflicts(dbA: Database, dbB: Database): IConflictItem
           const textB = [nB.Title?.trim(), nB.Content?.trim()].filter(Boolean).join(' — ');
 
           detected.push({
-            id: nA.Guid || `${nA.NoteId}_${nB.NoteId}`,
+            id: nB.Guid || nA.Guid || `${nA.NoteId}_${nB.NoteId}`,
+            primaryGuid: nA.Guid,
+            secondaryGuid: nB.Guid,
             verseAnchor: locInfoA?.label || locInfoB?.label || nA.Title || nB.Title || 'Study Note',
             sourceAText: textA || nA.Content || '',
             sourceBText: textB || nB.Content || '',

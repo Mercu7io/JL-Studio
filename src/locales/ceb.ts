@@ -322,7 +322,8 @@ export const ceb: TranslationSchema = {
     "exportNotesBtn": "I-export ang {{count}} ka nota (.jwlibrary)",
     "packaging": "Giputos...",
     "previewBundle": "Preview sa pag-export ({{count}} ka nota)",
-    "untitledNote": "(Walay ulohang nota)"
+    "untitledNote": "(Walay ulohang nota)",
+    "exportSuccess": "Malampusong na-export ang piniling archive!"
   },
   "cloud": {
     "title": "Google Drive Cloud Sync",

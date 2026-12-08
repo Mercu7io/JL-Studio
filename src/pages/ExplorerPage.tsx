@@ -207,26 +207,34 @@ export const ExplorerPage: React.FC = () => {
   const playlists: IPlaylistCardItem[] = useMemo(() => {
     if (!activeDb) return [];
     try {
-      const sql = `
-        SELECT 
-          t.TagId AS id, 
-          t.Name AS name, 
-          COUNT(tm.PlaylistItemId) AS itemCount,
-          GROUP_CONCAT(pl.Label, '||') AS items
-        FROM Tag t
-        JOIN TagMap tm ON tm.TagId = t.TagId
-        JOIN PlaylistItem pl ON pl.PlaylistItemId = tm.PlaylistItemId
-        WHERE t.Type = 2
-        GROUP BY t.TagId
-        ORDER BY t.Name COLLATE NOCASE ASC
-      `;
-      const raw = queryAll<any>(activeDb, sql);
-      return raw.map(r => ({
-        id: r.id,
-        name: r.name,
-        itemCount: r.itemCount,
-        items: r.items ? r.items.split('||') : []
-      }));
+      const tagRows = queryAll<{ id: number; name: string }>(
+        activeDb,
+        `SELECT TagId AS id, Name AS name FROM Tag WHERE Type = 2 ORDER BY Name COLLATE NOCASE ASC`
+      );
+      const itemRows = queryAll<{ tagId: number; label: string }>(
+        activeDb,
+        `SELECT tm.TagId AS tagId, pl.Label AS label
+         FROM TagMap tm
+         JOIN PlaylistItem pl ON pl.PlaylistItemId = tm.PlaylistItemId
+         JOIN Tag t ON t.TagId = tm.TagId
+         WHERE t.Type = 2
+         ORDER BY tm.TagId ASC, tm.Position ASC, tm.TagMapId ASC`
+      );
+      const itemsByTag = new Map<number, string[]>();
+      for (const row of itemRows) {
+        const list = itemsByTag.get(row.tagId) || [];
+        list.push(row.label);
+        itemsByTag.set(row.tagId, list);
+      }
+      return tagRows.map((tRow) => {
+        const items = itemsByTag.get(tRow.id) || [];
+        return {
+          id: tRow.id,
+          name: tRow.name,
+          itemCount: items.length,
+          items,
+        };
+      });
     } catch (err) {
       console.error('Error fetching playlists:', err);
       return [];
@@ -234,14 +242,14 @@ export const ExplorerPage: React.FC = () => {
   }, [activeDb, summary]);
 
   const filteredPlaylists = useMemo(() => {
-    return playlists.filter((p) => {
-      const matchSearch =
-        p.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        p.items.some((i) => i.toLowerCase().includes(searchQuery.toLowerCase()));
-      const matchTag = selectedTag ? p.name === selectedTag : true;
-      return matchSearch && matchTag;
-    });
-  }, [playlists, searchQuery, selectedTag]);
+    const q = searchQuery.toLowerCase();
+    if (!q) return playlists;
+    return playlists.filter(
+      (p) =>
+        p.name.toLowerCase().includes(q) ||
+        p.items.some((i) => i.toLowerCase().includes(q))
+    );
+  }, [playlists, searchQuery]);
 
   // ── Query Bookmarks ──────────────────────────────────────────────────
   const bookmarks: IBookmarkCardItem[] = useMemo(() => {
@@ -415,8 +423,10 @@ export const ExplorerPage: React.FC = () => {
     a.download = `${(updatedManifest.name || 'study_library').replace(/[^a-z0-9_\-]/gi, '_')}.jwlibrary`;
     document.body.appendChild(a);
     a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    setTimeout(() => {
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }, 150);
   };
 
   // ── Library Doctor Handlers ─────────────────────────────────────────────
@@ -487,6 +497,7 @@ export const ExplorerPage: React.FC = () => {
             className="hidden"
             onChange={async (e) => {
               const file = e.target.files?.[0];
+              if (e.target) e.target.value = '';
               if (file) await useAppStore.getState().loadLibrary(file);
             }}
           />
