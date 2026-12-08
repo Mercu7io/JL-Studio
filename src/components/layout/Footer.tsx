@@ -1,6 +1,7 @@
 import React from 'react';
 import { ShieldCheck, ExternalLink } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { RELEASE_VERSION } from '../../lib/version';
 
 export const Footer: React.FC = () => {
   const { t } = useTranslation();
@@ -90,6 +91,16 @@ export const Footer: React.FC = () => {
               <span>Unlock & Learn</span>
             </a>
           </div>
+        </div>
+
+        {/* Row 3: Discreet release-date version */}
+        <div className="flex items-center justify-center sm:justify-end">
+          <span
+            className="text-[10px] font-mono text-slate-400/70 dark:text-slate-600 tracking-wide select-all"
+            title={`v${RELEASE_VERSION}`}
+          >
+            v{RELEASE_VERSION}
+          </span>
         </div>
       </div>
     </footer>

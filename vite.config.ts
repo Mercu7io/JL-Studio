@@ -2,8 +2,18 @@ import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
+const buildNow = new Date();
+const releaseDateVersion = [
+  buildNow.getUTCFullYear(),
+  String(buildNow.getUTCMonth() + 1).padStart(2, '0'),
+  String(buildNow.getUTCDate()).padStart(2, '0'),
+].join('.');
+
 // https://vite.dev/config/
 export default defineConfig({
+  define: {
+    __APP_RELEASE_VERSION__: JSON.stringify(releaseDateVersion),
+  },
   plugins: [
     react(),
     VitePWA({

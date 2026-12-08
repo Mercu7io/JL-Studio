@@ -443,12 +443,14 @@ test('GoogleDriveManager: renameBackup sends PATCH request and updates index', a
   }
 });
 
-test('APP_VERSION: adheres to semver and defines build date', async () => {
-  const { APP_VERSION, APP_BUILD_DATE } = await import('../src/lib/version.ts');
+test('APP_VERSION & RELEASE_VERSION: adhere to format and define build/release date', async () => {
+  const { APP_VERSION, APP_BUILD_DATE, RELEASE_VERSION, formatReleaseVersion } = await import('../src/lib/version.ts');
   assert.ok(typeof APP_VERSION === 'string');
   assert.match(APP_VERSION, /^\d+\.\d+/);
   assert.ok(typeof APP_BUILD_DATE === 'string');
   assert.ok(APP_BUILD_DATE.length > 0);
+  assert.equal(formatReleaseVersion(new Date(Date.UTC(2026, 11, 8))), '2026.12.08');
+  assert.match(RELEASE_VERSION, /^\d{4}\.\d{2}\.\d{2}$/);
 });
 
 test('forceAppUpdate: executes safely in non-browser or mock environments', async () => {
