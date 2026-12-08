@@ -115,6 +115,8 @@ export function mergeIndependentMedia(mainDb: Database, secDb: Database): IMedia
   return { mediaMap, mediaFilePathMap, skippedSecFilePaths };
 }
 
+const compareSignatures = (a: string, b: string): number => a.localeCompare(b);
+
 function getMainMediaSignature(db: Database, playlistItemId: number): string[] {
   if (!tableExists(db, 'PlaylistItemIndependentMediaMap')) return [];
   const rows = queryAll<{ IndependentMediaId: number; DurationTicks: number }>(
@@ -122,7 +124,7 @@ function getMainMediaSignature(db: Database, playlistItemId: number): string[] {
     'SELECT IndependentMediaId, DurationTicks FROM PlaylistItemIndependentMediaMap WHERE PlaylistItemId = :pid',
     { ':pid': playlistItemId }
   );
-  return rows.map((r) => `${r.IndependentMediaId}:${r.DurationTicks ?? 0}`).sort();
+  return rows.map((r) => `${r.IndependentMediaId}:${r.DurationTicks ?? 0}`).sort(compareSignatures);
 }
 
 function getSecMappedMediaSignature(
@@ -138,7 +140,7 @@ function getSecMappedMediaSignature(
   );
   return rows
     .map((r) => `${mediaMap.get(r.IndependentMediaId) ?? `unmapped_${r.IndependentMediaId}`}:${r.DurationTicks ?? 0}`)
-    .sort();
+    .sort(compareSignatures);
 }
 
 function getMainLocationSignature(db: Database, playlistItemId: number): string[] {
@@ -150,7 +152,7 @@ function getMainLocationSignature(db: Database, playlistItemId: number): string[
   );
   return rows
     .map((r) => `${r.LocationId}:${r.MajorMultimediaType ?? 0}:${r.BaseDurationTicks ?? 'null'}`)
-    .sort();
+    .sort(compareSignatures);
 }
 
 function getSecMappedLocationSignature(
@@ -166,7 +168,7 @@ function getSecMappedLocationSignature(
   );
   return rows
     .map((r) => `${locationMap.get(r.LocationId) ?? `unmapped_${r.LocationId}`}:${r.MajorMultimediaType ?? 0}:${r.BaseDurationTicks ?? 'null'}`)
-    .sort();
+    .sort(compareSignatures);
 }
 
 function getMarkerSignature(db: Database, playlistItemId: number): string[] {
@@ -178,7 +180,7 @@ function getMarkerSignature(db: Database, playlistItemId: number): string[] {
   );
   return rows
     .map((r) => `${r.Label ?? ''}:${r.StartTimeTicks ?? 0}:${r.DurationTicks ?? 0}:${r.EndTransitionDurationTicks ?? 0}`)
-    .sort();
+    .sort(compareSignatures);
 }
 
 function arraysEqual(a: string[], b: string[]): boolean {
